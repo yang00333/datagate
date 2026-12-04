@@ -221,8 +221,8 @@ const demo = {"datasets":{"pond_conditions":{"description":"Water quality, weath
 
 const MAX_MESSAGES = 12;     // conversation turns kept
 const MAX_CHARS = 600;       // per visitor message
-const MAX_STEPS = 6;         // model calls per question
-const MAX_OUTPUT_TOKENS = 800;
+const MAX_STEPS = 8;         // model calls per question (the last one must answer in text)
+const MAX_OUTPUT_TOKENS = 4096; // thinking models spend part of this on reasoning; too low gives empty answers
 
 const CLIENTS = Object.fromEntries(Object.entries(demo.clients).map(([key, c]) => [c.name, key]));
 
@@ -287,24 +287,27 @@ function modelChain(env) {
 const RETRYABLE = new Set([429, 500, 503, 504]);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-async function callGemini(env, client, contents, fetchImpl) {
+async function callGemini(env, client, contents, fetchImpl, opts = {}) {
   let last;
-  for (const model of modelChain(env)) {
+  // Once a model has answered in this conversation, keep using it: switching models mid-run
+  // breaks the hidden reasoning state (thought signatures) that is sent back each turn.
+  const chain = opts.pinned ? [opts.pinned] : modelChain(env);
+  for (const model of chain) {
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        return await callModel(env, model, client, contents, fetchImpl);
+        return { data: await callModel(env, model, client, contents, fetchImpl, opts), model };
       } catch (e) {
         last = e;
         if (e.status === 404) break;                 // this model doesn't exist for the key: try the next one
         if (!RETRYABLE.has(e.status)) throw e;       // location, bad key, bad request: retrying won't help
-        if (attempt === 0) await sleep(800);
+        if (attempt === 0) await sleep(opts.pinned ? 1500 : 800);
       }
     }
   }
   throw last;
 }
 
-async function callModel(env, model, client, contents, fetchImpl) {
+async function callModel(env, model, client, contents, fetchImpl, opts = {}) {
   const res = await fetchImpl(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
     method: "POST",
     headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY },
@@ -312,6 +315,8 @@ async function callModel(env, model, client, contents, fetchImpl) {
       systemInstruction: { parts: [{ text: systemPrompt(client) }] },
       contents,
       tools: geminiTools,
+      // On the last step tools are switched off, so the model has to answer from what it gathered.
+      ...(opts.final ? { toolConfig: { functionCallingConfig: { mode: "NONE" } } } : {}),
       generationConfig: { maxOutputTokens: MAX_OUTPUT_TOKENS, temperature: 0.2 },
     }),
   });
@@ -346,15 +351,31 @@ async function runAgent(env, client, messages, fetchImpl = fetch) {
   const gate = new Gate(demo, CLIENTS[client]);
   const contents = messages.map(m => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.text }] }));
   const trace = [];
+  let pinned = null, finishReason = null;
   for (let step = 0; step < MAX_STEPS; step++) {
-    const data = await callGemini(env, client, contents, fetchImpl);
-    const content = data.candidates?.[0]?.content;
-    if (!content?.parts?.length) return { answer: "Sorry, I couldn't produce an answer. Please try rephrasing.", trace };
+    const final = step === MAX_STEPS - 1;
+    const { data, model } = await callGemini(env, client, contents, fetchImpl, { pinned, final });
+    pinned = model;
+    const cand = data.candidates?.[0];
+    finishReason = cand?.finishReason || null;
+    const content = cand?.content;
+    const meta = () => ({ model: pinned, steps: step + 1, finish_reason: finishReason });
+    if (!content?.parts?.length) {
+      if (final) return { answer: "Sorry, I couldn't produce an answer. Please try rephrasing.", trace, meta: meta() };
+      // Empty turn (e.g. all output spent on reasoning): ask once more with tools off.
+      const retry = await callGemini(env, client, contents, fetchImpl, { pinned, final: true });
+      const parts = retry.data.candidates?.[0]?.content?.parts || [];
+      finishReason = retry.data.candidates?.[0]?.finishReason || finishReason;
+      const text = parts.filter(p => p.text && !p.thought).map(p => p.text).join("").trim();
+      return { answer: text || "Sorry, I couldn't produce an answer. Please try rephrasing.", trace, meta: meta() };
+    }
     contents.push(content); // sent back unchanged, so any thought signatures are kept
     const calls = content.parts.filter(p => p.functionCall);
     if (!calls.length) {
       const answer = content.parts.filter(p => p.text && !p.thought).map(p => p.text).join("").trim();
-      return { answer: answer || "Sorry, I couldn't produce an answer.", trace };
+      if (answer) return { answer, trace, meta: meta() };
+      if (final) return { answer: "Sorry, I couldn't produce an answer. Please try rephrasing.", trace, meta: meta() };
+      continue;
     }
     const responses = [];
     for (const { functionCall } of calls) {
@@ -364,7 +385,7 @@ async function runAgent(env, client, messages, fetchImpl = fetch) {
     }
     contents.push({ role: "user", parts: responses });
   }
-  return { answer: "That took more steps than this demo allows. Try a more specific question.", trace };
+  return { answer: "That took more steps than this demo allows. Try a more specific question.", trace, meta: { model: pinned, steps: MAX_STEPS, finish_reason: finishReason } };
 }
 
 export default {
@@ -382,7 +403,7 @@ export default {
         }
         try {
           const out = await runAgent(env, "test_ops", [{ role: "user", text: "Which days was PA-100 short of tester hours?" }]);
-          return json({ ok: true, answer: out.answer, tools: out.trace.map(t => t.tool + (t.error ? " (refused)" : "")), ...where }, 200, cors || {});
+          return json({ ok: true, answer: out.answer, tools: out.trace.map(t => t.tool + (t.error ? " (refused)" : "")), meta: out.meta, ...where }, 200, cors || {});
         } catch (e) {
           return json({ ok: false, problem: e.kind || "error", status: e.status || null, detail: e.detail || String(e.message || e).slice(0, 240), ...where }, 200, cors || {});
         }

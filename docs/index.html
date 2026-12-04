@@ -378,7 +378,9 @@ async function ask(text) {
     const data = await res.json();
     wait.remove();
     if (!res.ok) throw new Error((data.error || "The agent couldn't answer. Try again in a moment.") + (data.detail ? `\n\nDetails: ${data.status || ""} ${data.detail}` : ""));
-    chat.appendChild(el("div", "bubble agent", data.answer));
+    const bubble = el("div", "bubble agent", data.answer);
+    if (data.meta?.model) bubble.title = `${data.meta.model} · ${data.meta.steps} step(s)`;
+    chat.appendChild(bubble);
     history.push({ role: "assistant", text: data.answer });
     showTrace(data.trace);
   } catch (e) {

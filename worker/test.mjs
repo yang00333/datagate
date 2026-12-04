@@ -111,4 +111,26 @@ const req = (body, origin = "https://yang00333.github.io") => new Request("https
   globalThis.fetch = realFetch;
 }
 
+// 7. The last step forces a text answer; an empty turn is retried with tools off; the model is pinned.
+{
+  const bodies = [];
+  const fetchImpl = async (url, init) => {
+    const body = JSON.parse(init.body); bodies.push({ url, body });
+    if (body.toolConfig) return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: "final from data" }] } }] }));
+    return new Response(JSON.stringify({ candidates: [{ content: { role: "model", parts: [{ functionCall: { name: "list_datasets", args: {} } }] } }] }));
+  };
+  const out = await runAgent(env, "pond_ops", [{ role: "user", text: "loop forever" }], fetchImpl);
+  assert.equal(out.answer, "final from data");
+  assert.equal(bodies.length, 8);
+  assert.equal(bodies.at(-1).body.toolConfig.functionCallingConfig.mode, "NONE");
+  assert.ok(bodies.every(b => b.url === bodies[0].url), "same model for the whole run");
+
+  const empty = async (url, init) => JSON.parse(init.body).toolConfig
+    ? new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: "recovered" }] } }] }))
+    : new Response(JSON.stringify({ candidates: [{ finishReason: "MAX_TOKENS", content: { parts: [] } }] }));
+  const out2 = await runAgent(env, "pond_ops", [{ role: "user", text: "trust?" }], empty);
+  assert.equal(out2.answer, "recovered");
+  assert.equal(out2.meta.finish_reason, "MAX_TOKENS");
+}
+
 console.log("worker tests passed");
