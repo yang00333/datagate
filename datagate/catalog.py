@@ -22,12 +22,21 @@ class Column:
 
 
 @dataclass(frozen=True)
+class QualitySource:
+    """Where to read a dataset's quality evidence: a pipeline run report and the profile in it."""
+
+    report: Path
+    profile: str
+
+
+@dataclass(frozen=True)
 class Dataset:
     name: str
     table: str
     description: str
     columns: dict[str, Column]
     freshness: str = ""
+    quality: QualitySource | None = None
 
 
 @dataclass(frozen=True)
@@ -92,12 +101,20 @@ def parse_catalog(raw: dict[str, Any], base_dir: Path) -> Catalog:
             )
             for col_name, col_raw in cols_raw.items()
         }
+        quality = None
+        if ds_raw.get("quality"):
+            q_raw = ds_raw["quality"]
+            report = Path(_require(q_raw, "report", f"{where}.quality"))
+            if not report.is_absolute():
+                report = base_dir / report
+            quality = QualitySource(report=report, profile=str(_require(q_raw, "profile", f"{where}.quality")))
         datasets[ds_name] = Dataset(
             name=ds_name,
             table=str(ds_raw.get("table", ds_name)),
             description=str(ds_raw.get("description", "")),
             columns=columns,
             freshness=str(ds_raw.get("freshness", "")),
+            quality=quality,
         )
 
     clients: dict[str, Client] = {}

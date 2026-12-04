@@ -1,4 +1,7 @@
-# datagate catalog: what data exists, and who can see what.
+# datagate demo catalog: two domains, four clients.
+# The data comes from Data-to-AI Foundations pipeline runs
+# (https://github.com/yang00333/data-to-ai-foundations): agriculture (fish-pond water
+# quality) and manufacturing (semiconductor test planning).
 # Paths are relative to this file.
 
 backend:
@@ -6,38 +9,67 @@ backend:
   path: demo.sqlite       # run `python examples/make_demo_data.py` to create it
 
 datasets:
-  crop_yields:
-    description: Monthly crop yield per farm and region, in tonnes per hectare.
-    freshness: monthly
-    table: crop_yields
+  pond_conditions:
+    description: Water quality, weather and feeding for each fish pond, every 15 minutes.
+    freshness: every 15 minutes
+    table: pond_conditions
+    quality:                                   # agents see this through get_data_quality
+      report: foundations/aquaculture/run_report.json
+      profile: analytics_dashboard
     columns:
-      month:        { type: date,  description: First day of the month measured }
-      region:       { type: text,  description: Province-level region }
-      farm_id:      { type: text,  description: Internal farm identifier }
-      crop:         { type: text,  description: Crop name, e.g. rice, wheat }
-      yield_t_ha:   { type: float, description: Yield in tonnes per hectare }
+      ts:           { type: timestamp, description: Start of the 15-minute interval }
+      pond_id:      { type: text,  description: Pond identifier }
+      do_mg_l:      { type: float, description: Average dissolved oxygen in mg/L }
+      do_min_mg_l:  { type: float, description: Lowest dissolved oxygen in the interval, mg/L }
+      ph:           { type: float, description: Water pH }
+      water_temp_c: { type: float, description: Water temperature in Celsius }
+      air_temp_c:   { type: float, description: Air temperature in Celsius }
+      rain_mm:      { type: float, description: Rainfall in the interval, mm }
+      feed_kg:      { type: float, description: Feed given in the interval, kg }
+      low_oxygen:   { type: boolean, description: "true when oxygen fell below the safe level" }
 
-  weather_daily:
-    description: Daily weather by region.
+  test_capacity_plan:
+    description: Daily semiconductor test plan per product, with tester capacity and material coverage.
     freshness: daily
-    table: weather_daily
+    table: test_capacity_plan
+    quality:
+      report: foundations/semiconductor_test/run_report.json
+      profile: planning_dashboard
     columns:
-      day:          { type: date,  description: Calendar day }
-      region:       { type: text,  description: Province-level region }
-      rain_mm:      { type: float, description: Total rainfall in millimetres }
-      temp_max_c:   { type: float, description: Daily max temperature in Celsius }
+      ts:                    { type: date,  description: Planning day }
+      product_id:            { type: text,  description: Product identifier }
+      units_on_hand:         { type: float, description: Material units in inventory }
+      planned_lots:          { type: float, description: Lots planned for testing that day }
+      tester_hours:          { type: float, description: Tester hours available }
+      test_hours_per_lot:    { type: float, description: Tester hours one lot needs }
+      units_per_lot:         { type: float, description: Material units one lot consumes }
+      tester_hours_needed:   { type: float, description: planned_lots x test_hours_per_lot }
+      capacity_gap_hours:    { type: float, description: "Spare tester hours (negative = short of capacity)" }
+      material_needed_units: { type: float, description: planned_lots x units_per_lot }
+      material_cover_ratio:  { type: float, description: "units_on_hand / material_needed_units (below 1 = shortage)" }
 
 clients:
-  # DEMO ONLY. Plain-text keys: demo_acme_key, demo_greenfield_key.
+  # DEMO ONLY. Plain-text keys are the client name + "_key", e.g. demo_pond_ops_key.
   # For real clients run `datagate new-key` and paste only the hash here.
-  acme_foods:
-    api_key_sha256: 73e5d89be0d481e039cc9ccd1429958be39c7ad1f10520ab33a8da6e96aee7cc
-    datasets:
-      crop_yields:
-        columns: [month, region, crop, yield_t_ha]   # no farm_id: Acme sees regions, not farms
-      weather_daily: {}                              # {} or columns: all = every column
 
-  greenfield_research:
-    api_key_sha256: 5f9d34e9900253dc0f24f3cdc83db26f8cf4e759c18b9cbb59e395004a6de817
+  pond_ops:                 # agriculture: the farm's own operations team
+    api_key_sha256: 25fa3e6bd51fb3249b315850f5de628b156d450593d444b50ee37bde7f954897
     datasets:
-      weather_daily: {}
+      pond_conditions: {}
+
+  feed_partner:             # agriculture: outside feed supplier, sees feeding context only
+    api_key_sha256: 88048450ad7f0a04fb86f4ed5c3cf5481de810c46ec1406b51740d88ed08c9c0
+    datasets:
+      pond_conditions:
+        columns: [ts, pond_id, water_temp_c, feed_kg]
+
+  test_ops:                 # manufacturing: the fab's test-operations team
+    api_key_sha256: 928b6364ffa8873b8acf3e3d46bbf11ab6b8a524e9d600df8673693b6b11b28a
+    datasets:
+      test_capacity_plan: {}
+
+  materials_supplier:       # manufacturing: outside supplier, sees material demand, not tester capacity
+    api_key_sha256: b59c2a60350029f20c438cd2054fce46012c57ea766f4076d6874ba600de8762
+    datasets:
+      test_capacity_plan:
+        columns: [ts, product_id, planned_lots, units_per_lot, material_needed_units, material_cover_ratio]

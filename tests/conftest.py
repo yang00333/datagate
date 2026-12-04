@@ -16,6 +16,7 @@ def catalog_path(tmp_path_factory) -> Path:
     """Copy the example catalog into a temp dir and build demo data next to it."""
     out = tmp_path_factory.mktemp("demo")
     shutil.copy(EXAMPLES / "catalog.yaml", out / "catalog.yaml")
+    shutil.copytree(EXAMPLES / "foundations", out / "foundations")
     spec = importlib.util.spec_from_file_location("make_demo_data", EXAMPLES / "make_demo_data.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)

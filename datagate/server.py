@@ -17,7 +17,9 @@ from .gate import Gate, NotFound
 
 INSTRUCTIONS = (
     "datagate gives you read-only access to curated datasets. "
-    "Call list_datasets first, then describe_dataset to see columns and sample rows."
+    "Call list_datasets first, then describe_dataset to see columns and sample rows. "
+    "Call get_data_quality before relying on a dataset, and mention any failed checks or "
+    "held-back rows to the user."
 )
 
 
@@ -54,6 +56,19 @@ def build_server(gate: Gate) -> MCPServer:
             return gate.describe_dataset(dataset, sample_rows)
         except NotFound as exc:
             # ToolError messages reach the agent; other exceptions are hidden as crashes
+            raise ToolError(str(exc)) from None
+
+    @server.tool()
+    def get_data_quality(dataset: str) -> dict[str, Any]:
+        """How far to trust a dataset: when it was last validated, which checks passed,
+        and how many rows were held back and why.
+
+        Args:
+            dataset: dataset name from list_datasets
+        """
+        try:
+            return gate.get_data_quality(dataset)
+        except NotFound as exc:
             raise ToolError(str(exc)) from None
 
     return server

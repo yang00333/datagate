@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>datagate: deliver datasets to AI agents, with per-client access control</title>
-<meta name="description" content="An open-source MCP server that gives each client's AI agent exactly the datasets and columns that client is entitled to.">
+<title>datagate: the MCP layer that delivers trusted data to AI agents</title>
+<meta name="description" content="An open-source MCP server that gives each client's AI agent only the data it is entitled to, plus the evidence of how far to trust it.">
 <style>
   :root {
     --bg: #fbfbf9; --fg: #1d1f1e; --muted: #5d6360; --line: #e2e4e0;
@@ -84,6 +84,14 @@
   .hidden-note { font-size: .82rem; color: var(--deny); font-weight: 600; margin-bottom: .5rem; }
   .small { font-size: .88rem; color: var(--muted); }
   footer { max-width: 880px; margin: 0 auto; padding: 1.5rem 1.25rem 3rem; color: var(--muted); font-size: .88rem; }
+.domains { display: flex; gap: .4rem; margin-bottom: 1rem; }
+  .domains button { font: inherit; font-weight: 600; padding: .5rem .9rem; border-radius: 999px;
+    border: 1px solid var(--line); background: var(--bg); color: var(--fg); cursor: pointer; }
+  .domains button[aria-pressed="true"] { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+  .pipe { display: grid; grid-template-columns: 1fr auto 1fr auto 1fr; gap: .5rem; align-items: center; margin: 1.2rem 0; }
+  .pipe .arrow { color: var(--muted); font-size: 1.2rem; text-align: center; }
+  .pipe .card.hl { border-color: var(--accent); }
+  @media (max-width: 640px) { .pipe { grid-template-columns: 1fr; } .pipe .arrow { transform: rotate(90deg); } }
 </style>
 </head>
 <body>
@@ -100,47 +108,53 @@
 </header>
 
 <main id="content">
-  <h1>Deliver your datasets to AI agents, one client at a time.</h1>
-  <p class="lede">datagate is an open-source MCP server that sits in front of your data and gives
-    each client's AI agent exactly the datasets and columns that client is entitled to. Nothing more.</p>
+  <h1>The MCP layer that delivers trusted data to AI agents.</h1>
+  <p class="lede">datagate is an open-source MCP server for data teams and data vendors. Each client's agent
+    gets only the datasets and columns that client is entitled to, plus the evidence of how far to trust them:
+    when the data was validated, which checks passed, and what was held back.</p>
   <div class="cta">
     <a class="btn primary" href="#demo">Try the demo</a>
     <a class="btn" href="https://github.com/yang00333/datagate">View on GitHub</a>
   </div>
 
   <section id="why">
-    <h2>A new delivery channel</h2>
-    <p>Data vendors already know how to deliver data: files, cloud shares, warehouse grants. Clients load
-      the whole dataset and their analysts query it.</p>
-    <p>Now those clients want to <em>ask</em>: "How did rice yields in Jiangsu change this year?", answered by
-      Claude, ChatGPT or their own agent, without writing SQL. That needs a second channel, where the agent pulls
-      small pieces of data on demand.</p>
-    <p>The hard part isn't connecting an agent to a database. It's making sure that
-      <strong>each client's agent only sees what that client paid for</strong>, with the same entitlements
-      you already enforce in bulk delivery.</p>
+    <h2>Agents need two things a database connector doesn't give them</h2>
+    <p>Clients increasingly want their AI agents to read your data directly: "Which ponds had low oxygen last
+      night?", "Will we run short of material for PA-100 this week?" Connecting an agent to a database is easy.
+      Two things are not:</p>
+    <ul class="checks">
+      <li><strong>Entitlements.</strong> A feed supplier and the farm's own team should not see the same columns.
+        Your agent channel has to enforce the same per-client rules as your bulk delivery.</li>
+      <li><strong>Trust.</strong> An agent will happily answer from stale or broken data. It needs to know when the
+        data was last validated and what was quarantined, so it can say so.</li>
+    </ul>
     <table>
       <thead><tr><th></th><th>Bulk delivery</th><th>datagate</th></tr></thead>
       <tbody>
         <tr><td>Who reads it</td><td>Analysts, pipelines, models</td><td>AI agents</td></tr>
         <tr><td>What moves</td><td>The whole dataset</td><td>Small answers, on demand</td></tr>
         <tr><td>Access rules</td><td>Per-client entitlements</td><td>The same per-client entitlements</td></tr>
+        <tr><td>Quality evidence</td><td>A report someone may read</td><td>A tool the agent calls before answering</td></tr>
       </tbody>
     </table>
   </section>
 
   <section id="how">
     <h2>How it works</h2>
-    <div class="flow">
-      <div class="card"><span class="num">1 · Catalog</span>
-        <p>You describe datasets, column meanings, and which client can see which columns, in one YAML file.</p></div>
-      <div class="card"><span class="num">2 · Key</span>
-        <p>Each client gets an API key. Only its hash is stored. The key tells datagate who is asking.</p></div>
-      <div class="card"><span class="num">3 · Agent</span>
-        <p>The client adds datagate to their AI tool. Every request is filtered to that client's grants.</p></div>
+    <div class="pipe">
+      <div class="card"><span class="num">Prepare</span>
+        <p>A pipeline cleans and checks the data and writes a run report.
+          (<a href="https://yang00333.github.io/data-to-ai-foundations">Data-to-AI Foundations</a> does this.)</p></div>
+      <div class="arrow" aria-hidden="true">→</div>
+      <div class="card hl"><span class="num">datagate</span>
+        <p>One catalog says what each client may see. Each client's key decides what its agent gets.</p></div>
+      <div class="arrow" aria-hidden="true">→</div>
+      <div class="card"><span class="num">Agent</span>
+        <p>Claude, ChatGPT or any MCP client asks questions and gets filtered data with quality evidence.</p></div>
     </div>
     <ul class="checks">
-      <li><strong>Column-level grants.</strong> One client sees regional yields, another also sees farm IDs.</li>
-      <li><strong>Agent-friendly metadata.</strong> Column meanings, freshness, row counts and sample rows, so the agent understands the data before using it.</li>
+      <li><strong>Column-level grants</strong> in one YAML catalog.</li>
+      <li><strong>Quality evidence from the pipeline's own run report:</strong> validation time, checks, quarantined rows and why.</li>
       <li><strong>Unknown and forbidden look the same.</strong> A client can't tell whether a dataset it isn't granted exists.</li>
       <li><strong>Read-only by design.</strong> datagate builds every SQL statement itself.</li>
     </ul>
@@ -148,10 +162,11 @@
 
   <section id="demo">
     <h2>Try it: what does each client's agent see?</h2>
-    <p class="small">This runs datagate's access rules in your browser against the demo catalog. The real server
-      works the same way over MCP.</p>
+    <p class="small">Real outputs from two pipeline runs, served with datagate's access rules in your browser.
+      The real server works the same way over MCP.</p>
     <div class="demo">
-      <label id="key-label">1. Which API key is the agent using?</label>
+      <div class="domains" role="group" aria-label="Domain" id="domains"></div>
+      <label id="key-label">1. Which client's agent is asking?</label>
       <div class="seg" role="group" aria-labelledby="key-label" id="keys"></div>
       <div class="who" id="who" aria-live="polite"></div>
       <label id="tool-label">2. What does the agent ask?</label>
@@ -161,18 +176,17 @@
     <details>
       <summary class="small">The catalog behind this demo</summary>
 <pre><code>datasets:
-  crop_yields:   { month, region, farm_id, crop, yield_t_ha }
-  weather_daily: { day, region, rain_mm, temp_max_c }
+  pond_conditions:       # agriculture: fish-pond water quality, every 15 min
+    quality: { report: foundations/aquaculture/run_report.json }
+  test_capacity_plan:    # manufacturing: semiconductor test planning, daily
+    quality: { report: foundations/semiconductor_test/run_report.json }
 
 clients:
-  acme_foods:
-    datasets:
-      crop_yields:
-        columns: [month, region, crop, yield_t_ha]   # no farm_id
-      weather_daily: {}                              # all columns
-  greenfield_research:
-    datasets:
-      weather_daily: {}</code></pre>
+  pond_ops:            { pond_conditions: all columns }
+  feed_partner:        { pond_conditions: [ts, pond_id, water_temp_c, feed_kg] }
+  test_ops:            { test_capacity_plan: all columns }
+  materials_supplier:  { test_capacity_plan: [ts, product_id, planned_lots,
+                         units_per_lot, material_needed_units, material_cover_ratio] }</code></pre>
     </details>
   </section>
 
@@ -181,24 +195,25 @@ clients:
     <pre><code>git clone https://github.com/yang00333/datagate && cd datagate
 pip install -e ".[dev]"
 python examples/make_demo_data.py
-DATAGATE_API_KEY=demo_acme_key datagate serve --catalog examples/catalog.yaml</code></pre>
+DATAGATE_API_KEY=demo_test_ops_key datagate serve --catalog examples/catalog.yaml</code></pre>
     <h3>Connect it to Claude Desktop</h3>
 <pre><code>{
   "mcpServers": {
     "datagate": {
       "command": "datagate",
       "args": ["serve", "--catalog", "/absolute/path/to/examples/catalog.yaml"],
-      "env": { "DATAGATE_API_KEY": "demo_acme_key" }
+      "env": { "DATAGATE_API_KEY": "demo_test_ops_key" }
     }
   }
 }</code></pre>
-    <p>Then ask: <em>"What datasets do I have? Describe crop_yields."</em></p>
+    <p>Then ask: <em>"Can I trust the test capacity plan? Which days are we short of tester hours?"</em></p>
     <h3>Tools exposed to agents</h3>
     <table>
       <thead><tr><th>Tool</th><th>Returns</th></tr></thead>
       <tbody>
-        <tr><td><code>list_datasets()</code></td><td>Datasets this client can access, with description and freshness</td></tr>
-        <tr><td><code>describe_dataset(dataset, sample_rows=5)</code></td><td>Allowed columns with types and meanings, row count, up to 20 sample rows</td></tr>
+        <tr><td><code>list_datasets()</code></td><td>Datasets this client can access</td></tr>
+        <tr><td><code>describe_dataset(dataset)</code></td><td>Allowed columns with meanings, row count, sample rows</td></tr>
+        <tr><td><code>get_data_quality(dataset)</code></td><td>Validation time, checks, rows held back and why</td></tr>
       </tbody>
     </table>
   </section>
@@ -207,6 +222,7 @@ DATAGATE_API_KEY=demo_acme_key datagate serve --catalog examples/catalog.yaml</c
     <h2>Planned next</h2>
     <ul>
       <li><code>query</code> tool: read-only filters and aggregates with row limits</li>
+      <li>Generate the catalog straight from a pipeline run, so column meanings are written once</li>
       <li>Per-client query log, the basis for usage reports and billing</li>
       <li>Streamable HTTP: one server, many clients by API key</li>
       <li>Parquet/S3 sources, Snowflake and Databricks backends</li>
@@ -217,77 +233,42 @@ DATAGATE_API_KEY=demo_acme_key datagate serve --catalog examples/catalog.yaml</c
     <h2>About</h2>
     <p>Built by <strong>Yang Chen</strong>, founding engineer of a centralized data-delivery platform serving
       30+ PB across 36,000 datasets to hundreds of analysts and clients. datagate brings the same idea,
-      one catalog with per-client entitlements, to AI agents.</p>
-    <p>It's the delivery step after
-      <a href="https://yang00333.github.io/data-to-ai-foundations">Data-to-AI Foundations</a>, which turns messy
-      real-world data into data an AI can trust.</p>
+      one catalog with per-client entitlements, to AI agents, and adds the quality evidence agents need.</p>
+    <p>Its sister project <a href="https://yang00333.github.io/data-to-ai-foundations">Data-to-AI Foundations</a>
+      turns messy real-world data into data an AI can trust.</p>
   </section>
 </main>
 
 <footer>MIT licensed · <a href="https://github.com/yang00333/datagate">github.com/yang00333/datagate</a></footer>
 
+<script src="demo-data.js"></script>
 <script>
 (() => {
-  const CATALOG = {
-    crop_yields: {
-      description: "Monthly crop yield per farm and region, in tonnes per hectare.",
-      freshness: "monthly", row_count: 144,
-      columns: {
-        month: ["date", "First day of the month measured"],
-        region: ["text", "Province-level region"],
-        farm_id: ["text", "Internal farm identifier"],
-        crop: ["text", "Crop name, e.g. rice, wheat"],
-        yield_t_ha: ["float", "Yield in tonnes per hectare"],
-      },
-      rows: [
-        { month: "2026-01-01", region: "Jiangsu", farm_id: "JI-000", crop: "wheat", yield_t_ha: 8.74 },
-        { month: "2026-01-01", region: "Jiangsu", farm_id: "JI-001", crop: "wheat", yield_t_ha: 7.25 },
-        { month: "2026-01-01", region: "Jiangsu", farm_id: "JI-002", crop: "rice", yield_t_ha: 8.11 },
-      ],
-    },
-    weather_daily: {
-      description: "Daily weather by region.",
-      freshness: "daily", row_count: 360,
-      columns: {
-        day: ["date", "Calendar day"],
-        region: ["text", "Province-level region"],
-        rain_mm: ["float", "Total rainfall in millimetres"],
-        temp_max_c: ["float", "Daily max temperature in Celsius"],
-      },
-      rows: [
-        { day: "2026-01-01", region: "Jiangsu", rain_mm: 3.3, temp_max_c: 4.1 },
-        { day: "2026-01-01", region: "Henan", rain_mm: 8.3, temp_max_c: 9.7 },
-        { day: "2026-01-01", region: "Heilongjiang", rain_mm: 9.0, temp_max_c: 7.4 },
-      ],
-    },
+  const { datasets: CATALOG, clients: CLIENTS } = window.DATAGATE_DEMO;
+  const DOMAINS = {
+    agriculture: { label: "Agriculture", dataset: "pond_conditions",
+      keys: { demo_pond_ops_key: "Farm operations team", demo_feed_partner_key: "Feed supplier" } },
+    manufacturing: { label: "Manufacturing", dataset: "test_capacity_plan",
+      keys: { demo_test_ops_key: "Test operations team", demo_materials_supplier_key: "Materials supplier" } },
   };
+  const UNKNOWN = "wrong_key_123";
+  let domain = "agriculture";
+  let key = "demo_pond_ops_key";
+
   const all = ds => Object.keys(CATALOG[ds].columns);
-  const CLIENTS = {
-    demo_acme_key: { name: "acme_foods", grants: { crop_yields: ["month", "region", "crop", "yield_t_ha"], weather_daily: all("weather_daily") } },
-    demo_greenfield_key: { name: "greenfield_research", grants: { weather_daily: all("weather_daily") } },
-    wrong_key_123: null,
-  };
-  const KEY_LABELS = { demo_acme_key: "Acme Foods", demo_greenfield_key: "Greenfield Research", wrong_key_123: "Unknown key" };
-  const TOOLS = [
-    ["list_datasets", {}],
-    ["describe_dataset", { dataset: "crop_yields", sample_rows: 3 }],
-    ["describe_dataset", { dataset: "weather_daily", sample_rows: 3 }],
-  ];
-
-  let key = "demo_acme_key";
-
   function call(tool, args) {
     const client = CLIENTS[key];
     if (!client) return { error: "DATAGATE_API_KEY does not match any client in the catalog." };
     if (tool === "list_datasets") {
-      return { result: Object.keys(client.grants).map(n => ({ name: n, description: CATALOG[n].description, freshness: CATALOG[n].freshness })) };
+      return { result: Object.keys(client.grants).map(n => ({ name: n, description: CATALOG[n].description,
+        freshness: CATALOG[n].freshness, has_quality_report: true })) };
     }
     const ds = args.dataset;
     if (!(ds in client.grants)) return { error: `No dataset named '${ds}' is available to you.` };
     const allowed = client.grants[ds], meta = CATALOG[ds];
-    const hidden = all(ds).filter(c => !allowed.includes(c));
+    if (tool === "get_data_quality") return { result: meta.quality };
     return {
-      hidden,
+      hidden: all(ds).filter(c => !allowed.includes(c)),
       result: {
         name: ds, description: meta.description, freshness: meta.freshness, row_count: meta.row_count,
         columns: allowed.map(c => ({ name: c, type: meta.columns[c][0], description: meta.columns[c][1] })),
@@ -298,26 +279,40 @@ DATAGATE_API_KEY=demo_acme_key datagate serve --catalog examples/catalog.yaml</c
 
   const $ = id => document.getElementById(id);
   function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+  function pressed(btn, on) { btn.setAttribute("aria-pressed", String(on)); return btn; }
 
-  function renderKeys() {
-    const box = $("keys"); box.innerHTML = "";
-    for (const k of Object.keys(CLIENTS)) {
-      const b = el("button", null, KEY_LABELS[k]);
-      b.setAttribute("aria-pressed", String(k === key));
-      b.onclick = () => { key = k; renderKeys(); $("log").innerHTML = ""; run(...TOOLS[0]); };
-      box.appendChild(b);
+  function tools() {
+    const own = DOMAINS[domain].dataset;
+    const other = Object.values(DOMAINS).find(d => d.dataset !== own).dataset;
+    return [
+      ["list_datasets", {}],
+      ["describe_dataset", { dataset: own, sample_rows: 2 }],
+      ["get_data_quality", { dataset: own }],
+      ["describe_dataset", { dataset: other, sample_rows: 2 }],
+    ];
+  }
+
+  function render() {
+    const dbox = $("domains"); dbox.innerHTML = "";
+    for (const [id, d] of Object.entries(DOMAINS)) {
+      const b = pressed(el("button", null, d.label), id === domain);
+      b.onclick = () => { domain = id; key = Object.keys(d.keys)[0]; render(); run(...tools()[0]); };
+      dbox.appendChild(b);
+    }
+    const kbox = $("keys"); kbox.innerHTML = "";
+    const labels = { ...DOMAINS[domain].keys, [UNKNOWN]: "Unknown key" };
+    for (const [k, label] of Object.entries(labels)) {
+      const b = pressed(el("button", null, label), k === key);
+      b.onclick = () => { key = k; render(); run(...tools()[0]); };
+      kbox.appendChild(b);
     }
     const c = CLIENTS[key];
     $("who").textContent = c ? `Key ${key} → client ${c.name}` : `Key ${key} → no matching client`;
-  }
-
-  function renderTools() {
-    const box = $("tools");
-    for (const [tool, args] of TOOLS) {
-      const label = tool === "list_datasets" ? "list_datasets()" : `describe_dataset("${args.dataset}")`;
-      const b = el("button", null, label);
+    const tbox = $("tools"); tbox.innerHTML = "";
+    for (const [tool, args] of tools()) {
+      const b = el("button", null, args.dataset ? `${tool}("${args.dataset}")` : `${tool}()`);
       b.onclick = () => run(tool, args);
-      box.appendChild(b);
+      tbox.appendChild(b);
     }
   }
 
@@ -335,7 +330,7 @@ DATAGATE_API_KEY=demo_acme_key datagate serve --catalog examples/catalog.yaml</c
     log.appendChild(res);
   }
 
-  renderKeys(); renderTools(); run(...TOOLS[0]);
+  render(); run(...tools()[0]);
 })();
 </script>
 </body>

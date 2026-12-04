@@ -8,6 +8,7 @@ from typing import Any
 
 from .backends import Backend
 from .catalog import Catalog, Client
+from .quality import summarize
 
 MAX_SAMPLE_ROWS = 20
 
@@ -41,7 +42,12 @@ class Gate:
         out = []
         for name in self.client.entitlements:
             ds = self.catalog.datasets[name]
-            out.append({"name": name, "description": ds.description, "freshness": ds.freshness})
+            out.append({
+                "name": name,
+                "description": ds.description,
+                "freshness": ds.freshness,
+                "has_quality_report": ds.quality is not None,
+            })
         return out
 
     def describe_dataset(self, dataset: str, sample_rows: int = 5) -> dict[str, Any]:
@@ -60,3 +66,10 @@ class Gate:
             ],
             "sample_rows": [{k: _jsonable(v) for k, v in r.items()} for r in rows],
         }
+
+    def get_data_quality(self, dataset: str) -> dict[str, Any]:
+        self._allowed_columns(dataset)  # same entitlement check as every other tool
+        ds = self.catalog.datasets[dataset]
+        if ds.quality is None:
+            return {"name": dataset, "status": "unknown", "note": "No quality report is configured."}
+        return {"name": dataset, **summarize(ds.quality)}
