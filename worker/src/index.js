@@ -9,8 +9,8 @@ import demo from "../../docs/demo-data.json" with { type: "json" };
 
 const MAX_MESSAGES = 12;     // conversation turns kept
 const MAX_CHARS = 600;       // per visitor message
-const MAX_STEPS = 8;         // model calls per question (the last one must answer in text)
-const MAX_OUTPUT_TOKENS = 4096; // thinking models spend part of this on reasoning; too low gives empty answers
+const MAX_STEPS = 6;         // model calls per question
+const MAX_OUTPUT_TOKENS = 800;
 
 const CLIENTS = Object.fromEntries(Object.entries(demo.clients).map(([key, c]) => [c.name, key]));
 
@@ -64,38 +64,8 @@ function preview(out) {
   return { result: r };
 }
 
-// Models to try, in order. Free-tier models can return 503 "high demand" for a while, so a busy
-// model falls through to the next one. Override with MODEL / FALLBACK_MODELS (comma-separated).
-function modelChain(env) {
-  const first = env.MODEL || "gemini-3.1-flash-lite";
-  const rest = (env.FALLBACK_MODELS || "gemini-3.5-flash").split(",").map(m => m.trim()).filter(Boolean);
-  return [first, ...rest.filter(m => m !== first)];
-}
-
-const RETRYABLE = new Set([429, 500, 503, 504]);
-const sleep = ms => new Promise(r => setTimeout(r, ms));
-
-async function callGemini(env, client, contents, fetchImpl, opts = {}) {
-  let last;
-  // Once a model has answered in this conversation, keep using it: switching models mid-run
-  // breaks the hidden reasoning state (thought signatures) that is sent back each turn.
-  const chain = opts.pinned ? [opts.pinned] : modelChain(env);
-  for (const model of chain) {
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        return { data: await callModel(env, model, client, contents, fetchImpl, opts), model };
-      } catch (e) {
-        last = e;
-        if (e.status === 404) break;                 // this model doesn't exist for the key: try the next one
-        if (!RETRYABLE.has(e.status)) throw e;       // location, bad key, bad request: retrying won't help
-        if (attempt === 0) await sleep(opts.pinned ? 1500 : 800);
-      }
-    }
-  }
-  throw last;
-}
-
-async function callModel(env, model, client, contents, fetchImpl, opts = {}) {
+async function callGemini(env, client, contents, fetchImpl) {
+  const model = env.MODEL || "gemini-3.1-flash-lite";
   const res = await fetchImpl(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
     method: "POST",
     headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY },
@@ -103,67 +73,26 @@ async function callModel(env, model, client, contents, fetchImpl, opts = {}) {
       systemInstruction: { parts: [{ text: systemPrompt(client) }] },
       contents,
       tools: geminiTools,
-      // On the last step tools are switched off, so the model has to answer from what it gathered.
-      ...(opts.final ? { toolConfig: { functionCallingConfig: { mode: "NONE" } } } : {}),
       generationConfig: { maxOutputTokens: MAX_OUTPUT_TOKENS, temperature: 0.2 },
     }),
   });
-  if (!res.ok) {
-    const text = (await res.text()).slice(0, 300);
-    const err = new Error(`model API ${res.status}: ${text}`);
-    err.kind = /location is not supported/i.test(text) ? "location"
-      : res.status === 503 || res.status === 500 || res.status === 504 ? "busy"
-      : res.status === 429 ? "rate_limited"
-      : res.status === 404 ? "model_not_found"
-      : res.status === 400 && /api key/i.test(text) ? "bad_key"
-      : res.status === 401 || res.status === 403 ? "bad_key"
-      : "model_error";
-    err.status = res.status;
-    err.detail = text.replace(/AIza[0-9A-Za-z_-]{20,}/g, "[key]").slice(0, 240); // Gemini's own message, key-free
-    throw err;
-  }
+  if (!res.ok) throw new Error(`model API ${res.status}: ${(await res.text()).slice(0, 300)}`);
   return res.json();
 }
-
-// Visitor-facing messages for each failure kind. No secrets, but specific enough to act on.
-const FAILURES = {
-  location: "Gemini refused this request because of where the server ran (unsupported region). The owner needs to redeploy with the placement setting.",
-  rate_limited: "The demo has hit Gemini's rate limit. Please try again in a minute.",
-  busy: "Gemini is overloaded right now (high demand on Google's side). Please try again in a minute.",
-  model_not_found: "The configured Gemini model wasn't found. The owner needs to update MODEL.",
-  bad_key: "The Gemini API key was rejected. The owner needs to check GEMINI_API_KEY.",
-  model_error: "Gemini returned an error. Please try again shortly.",
-};
 
 export async function runAgent(env, client, messages, fetchImpl = fetch) {
   const gate = new Gate(demo, CLIENTS[client]);
   const contents = messages.map(m => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.text }] }));
   const trace = [];
-  let pinned = null, finishReason = null;
   for (let step = 0; step < MAX_STEPS; step++) {
-    const final = step === MAX_STEPS - 1;
-    const { data, model } = await callGemini(env, client, contents, fetchImpl, { pinned, final });
-    pinned = model;
-    const cand = data.candidates?.[0];
-    finishReason = cand?.finishReason || null;
-    const content = cand?.content;
-    const meta = () => ({ model: pinned, steps: step + 1, finish_reason: finishReason });
-    if (!content?.parts?.length) {
-      if (final) return { answer: "Sorry, I couldn't produce an answer. Please try rephrasing.", trace, meta: meta() };
-      // Empty turn (e.g. all output spent on reasoning): ask once more with tools off.
-      const retry = await callGemini(env, client, contents, fetchImpl, { pinned, final: true });
-      const parts = retry.data.candidates?.[0]?.content?.parts || [];
-      finishReason = retry.data.candidates?.[0]?.finishReason || finishReason;
-      const text = parts.filter(p => p.text && !p.thought).map(p => p.text).join("").trim();
-      return { answer: text || "Sorry, I couldn't produce an answer. Please try rephrasing.", trace, meta: meta() };
-    }
+    const data = await callGemini(env, client, contents, fetchImpl);
+    const content = data.candidates?.[0]?.content;
+    if (!content?.parts?.length) return { answer: "Sorry, I couldn't produce an answer. Please try rephrasing.", trace };
     contents.push(content); // sent back unchanged, so any thought signatures are kept
     const calls = content.parts.filter(p => p.functionCall);
     if (!calls.length) {
       const answer = content.parts.filter(p => p.text && !p.thought).map(p => p.text).join("").trim();
-      if (answer) return { answer, trace, meta: meta() };
-      if (final) return { answer: "Sorry, I couldn't produce an answer. Please try rephrasing.", trace, meta: meta() };
-      continue;
+      return { answer: answer || "Sorry, I couldn't produce an answer.", trace };
     }
     const responses = [];
     for (const { functionCall } of calls) {
@@ -173,7 +102,7 @@ export async function runAgent(env, client, messages, fetchImpl = fetch) {
     }
     contents.push({ role: "user", parts: responses });
   }
-  return { answer: "That took more steps than this demo allows. Try a more specific question.", trace, meta: { model: pinned, steps: MAX_STEPS, finish_reason: finishReason } };
+  return { answer: "That took more steps than this demo allows. Try a more specific question.", trace };
 }
 
 export default {
@@ -181,32 +110,7 @@ export default {
     const cors = corsHeaders(request, env);
     const url = new URL(request.url);
     if (request.method === "OPTIONS") return new Response(null, { status: cors ? 204 : 403, headers: cors || {} });
-    if (url.pathname === "/health") {
-      const where = { colo: request.cf?.colo || null, country: request.cf?.country || null };
-      if (url.searchParams.get("agent") === "1") {
-        // Full end-to-end check: one real agent run with tools, so problems in later steps show up too.
-        if (env.LIMITER) {
-          const { success } = await env.LIMITER.limit({ key: "health-agent" });
-          if (!success) return json({ ok: false, problem: "rate_limited_check", ...where }, 200, cors || {});
-        }
-        try {
-          const out = await runAgent(env, "test_ops", [{ role: "user", text: "Which days was PA-100 short of tester hours?" }]);
-          return json({ ok: true, answer: out.answer, tools: out.trace.map(t => t.tool + (t.error ? " (refused)" : "")), meta: out.meta, ...where }, 200, cors || {});
-        } catch (e) {
-          return json({ ok: false, problem: e.kind || "error", status: e.status || null, detail: e.detail || String(e.message || e).slice(0, 240), ...where }, 200, cors || {});
-        }
-      }
-      if (url.searchParams.get("model") !== "1") return json({ ok: true }, 200, cors || {});
-      // Deep check: one tiny Gemini call, to see whether the model answers from where this Worker runs.
-      if (!env.GEMINI_API_KEY) return json({ ok: false, problem: "no_key", ...where }, 503, cors || {});
-      try {
-        await callGemini(env, "health_check", [{ role: "user", parts: [{ text: "Reply with OK." }] }], fetch);
-        return json({ ok: true, models: modelChain(env), ...where }, 200, cors || {});
-      } catch (e) {
-        // 200 so any browser or fetch tool can read the diagnosis
-        return json({ ok: false, problem: e.kind || "error", status: e.status || null, detail: e.detail || String(e.message || e).slice(0, 240), ...where }, 200, cors || {});
-      }
-    }
+    if (url.pathname === "/health") return json({ ok: true }, 200, cors || {});
     if (!cors) return json({ error: "Origin not allowed." }, 403, {});
     if (request.method !== "POST" || url.pathname !== "/chat") return json({ error: "Not found." }, 404, cors);
     if (!env.GEMINI_API_KEY) return json({ error: "The demo agent is not configured yet." }, 503, cors);
@@ -226,7 +130,7 @@ export default {
       return json(await runAgent(env, body.client, body.messages), 200, cors);
     } catch (e) {
       console.error(e);
-      return json({ error: FAILURES[e.kind] || "The demo agent is busy right now. Please try again shortly.", problem: e.kind || "error", status: e.status || null, detail: e.detail || null }, 502, cors);
+      return json({ error: "The demo agent is busy right now. Please try again shortly." }, 502, cors);
     }
   },
 };
