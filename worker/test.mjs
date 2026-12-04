@@ -69,4 +69,22 @@ const req = (body, origin = "https://yang00333.github.io") => new Request("https
   assert.equal(res.status, 429);
 }
 
+// 5. Model failures are reported specifically.
+{
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({ error: { message: "User location is not supported for the API use." } }), { status: 400 });
+  let res = await worker.fetch(req({ client: "pond_ops", messages: [{ role: "user", text: "hi" }] }), env);
+  let body = await res.json();
+  assert.equal(res.status, 502);
+  assert.equal(body.problem, "location");
+  res = await worker.fetch(new Request("https://w.example/health?model=1"), env);
+  body = await res.json();
+  assert.equal(body.ok, false);
+  assert.equal(body.problem, "location");
+  globalThis.fetch = async () => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: "OK" }] } }] }));
+  res = await worker.fetch(new Request("https://w.example/health?model=1"), env);
+  assert.equal((await res.json()).ok, true);
+  globalThis.fetch = realFetch;
+}
+
 console.log("worker tests passed");

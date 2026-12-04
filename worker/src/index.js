@@ -76,9 +76,29 @@ async function callGemini(env, client, contents, fetchImpl) {
       generationConfig: { maxOutputTokens: MAX_OUTPUT_TOKENS, temperature: 0.2 },
     }),
   });
-  if (!res.ok) throw new Error(`model API ${res.status}: ${(await res.text()).slice(0, 300)}`);
+  if (!res.ok) {
+    const text = (await res.text()).slice(0, 300);
+    const err = new Error(`model API ${res.status}: ${text}`);
+    err.kind = /location is not supported/i.test(text) ? "location"
+      : res.status === 429 ? "rate_limited"
+      : res.status === 404 ? "model_not_found"
+      : res.status === 400 && /api key/i.test(text) ? "bad_key"
+      : res.status === 401 || res.status === 403 ? "bad_key"
+      : "model_error";
+    err.status = res.status;
+    throw err;
+  }
   return res.json();
 }
+
+// Visitor-facing messages for each failure kind. No secrets, but specific enough to act on.
+const FAILURES = {
+  location: "Gemini refused this request because of where the server ran (unsupported region). The owner needs to redeploy with the placement setting.",
+  rate_limited: "The demo has hit Gemini's rate limit. Please try again in a minute.",
+  model_not_found: "The configured Gemini model wasn't found. The owner needs to update MODEL.",
+  bad_key: "The Gemini API key was rejected. The owner needs to check GEMINI_API_KEY.",
+  model_error: "Gemini returned an error. Please try again shortly.",
+};
 
 export async function runAgent(env, client, messages, fetchImpl = fetch) {
   const gate = new Gate(demo, CLIENTS[client]);
@@ -110,7 +130,18 @@ export default {
     const cors = corsHeaders(request, env);
     const url = new URL(request.url);
     if (request.method === "OPTIONS") return new Response(null, { status: cors ? 204 : 403, headers: cors || {} });
-    if (url.pathname === "/health") return json({ ok: true }, 200, cors || {});
+    if (url.pathname === "/health") {
+      const where = { colo: request.cf?.colo || null, country: request.cf?.country || null };
+      if (url.searchParams.get("model") !== "1") return json({ ok: true }, 200, cors || {});
+      // Deep check: one tiny Gemini call, to see whether the model answers from where this Worker runs.
+      if (!env.GEMINI_API_KEY) return json({ ok: false, problem: "no_key", ...where }, 503, cors || {});
+      try {
+        await callGemini(env, "health_check", [{ role: "user", parts: [{ text: "Reply with OK." }] }], fetch);
+        return json({ ok: true, model: env.MODEL || "gemini-3.1-flash-lite", ...where }, 200, cors || {});
+      } catch (e) {
+        return json({ ok: false, problem: e.kind || "error", status: e.status || null, ...where }, 502, cors || {});
+      }
+    }
     if (!cors) return json({ error: "Origin not allowed." }, 403, {});
     if (request.method !== "POST" || url.pathname !== "/chat") return json({ error: "Not found." }, 404, cors);
     if (!env.GEMINI_API_KEY) return json({ error: "The demo agent is not configured yet." }, 503, cors);
@@ -130,7 +161,7 @@ export default {
       return json(await runAgent(env, body.client, body.messages), 200, cors);
     } catch (e) {
       console.error(e);
-      return json({ error: "The demo agent is busy right now. Please try again shortly." }, 502, cors);
+      return json({ error: FAILURES[e.kind] || "The demo agent is busy right now. Please try again shortly.", problem: e.kind || "error" }, 502, cors);
     }
   },
 };
