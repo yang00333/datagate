@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>datagate: deliver datasets to AI agents, with per-client access control</title>
+<meta name="description" content="An open-source MCP server that gives each client's AI agent exactly the datasets and columns that client is entitled to.">
+<style>
+  :root {
+    --bg: #fbfbf9; --fg: #1d1f1e; --muted: #5d6360; --line: #e2e4e0;
+    --card: #ffffff; --accent: #1f7a55; --accent-soft: #e5f2ec; --deny: #a63d32; --deny-soft: #f8e9e6;
+    --code-bg: #f2f3f0;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #141615; --fg: #e8eae7; --muted: #a0a6a2; --line: #2b2f2d;
+      --card: #1b1e1c; --accent: #5cc495; --accent-soft: #1d3329; --deny: #ec8a7e; --deny-soft: #3a2320;
+      --code-bg: #202422;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+    font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  a { color: var(--accent); }
+  .skip { position: absolute; left: -999px; }
+  .skip:focus { left: 1rem; top: 1rem; background: var(--card); padding: .5rem; }
+  header.nav { position: sticky; top: 0; z-index: 5; background: color-mix(in srgb, var(--bg) 92%, transparent);
+    backdrop-filter: blur(6px); border-bottom: 1px solid var(--line); }
+  .nav-inner { max-width: 880px; margin: 0 auto; padding: .7rem 1.25rem; display: flex; gap: 1.1rem;
+    align-items: center; flex-wrap: wrap; font-size: .92rem; }
+  .nav-inner strong { font-family: var(--mono); margin-right: auto; }
+  .nav-inner a { text-decoration: none; color: var(--muted); }
+  .nav-inner a:hover { color: var(--fg); }
+  main { max-width: 880px; margin: 0 auto; padding: 0 1.25rem 4rem; }
+  section { padding: 2.6rem 0 .6rem; border-bottom: 1px solid var(--line); }
+  section:last-of-type { border-bottom: 0; }
+  h1 { font-size: clamp(1.9rem, 5vw, 2.7rem); line-height: 1.15; margin: 2.8rem 0 1rem; letter-spacing: -.02em; }
+  h2 { font-size: 1.45rem; margin: 0 0 .8rem; letter-spacing: -.01em; }
+  h3 { font-size: 1.05rem; margin: 1.2rem 0 .4rem; }
+  .lede { font-size: 1.15rem; color: var(--muted); max-width: 640px; }
+  .cta { display: flex; gap: .7rem; flex-wrap: wrap; margin: 1.5rem 0 2rem; }
+  .btn { display: inline-block; padding: .6rem 1rem; border-radius: 8px; text-decoration: none;
+    border: 1px solid var(--line); color: var(--fg); background: var(--card); font-weight: 600; font-size: .95rem; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  @media (prefers-color-scheme: dark) { .btn.primary { color: #0d1a14; } }
+  code, pre { font-family: var(--mono); font-size: .86rem; }
+  code { background: var(--code-bg); padding: .1rem .3rem; border-radius: 4px; }
+  pre { background: var(--code-bg); padding: 1rem; border-radius: 8px; overflow-x: auto; line-height: 1.5; margin: .6rem 0 1rem; }
+  pre code { background: none; padding: 0; }
+  .flow { display: grid; grid-template-columns: repeat(3, 1fr); gap: .8rem; margin: 1.2rem 0; }
+  @media (max-width: 640px) { .flow { grid-template-columns: 1fr; } }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 1rem 1.1rem; }
+  .card .num { font-family: var(--mono); color: var(--accent); font-weight: 700; }
+  .card p { margin: .3rem 0 0; color: var(--muted); font-size: .95rem; }
+  ul.checks { padding-left: 1.2rem; }
+  ul.checks li { margin: .35rem 0; }
+  table { border-collapse: collapse; width: 100%; font-size: .93rem; margin: .6rem 0 1rem; }
+  th, td { text-align: left; padding: .5rem .6rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; }
+
+  /* demo */
+  .demo { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 1.1rem; margin: 1rem 0; }
+  .demo label { font-size: .85rem; color: var(--muted); display: block; margin-bottom: .35rem; font-weight: 600; }
+  .seg { display: flex; flex-wrap: wrap; gap: .4rem; margin-bottom: 1rem; }
+  .seg button, .tools button { font: inherit; font-size: .88rem; padding: .45rem .75rem; border-radius: 7px;
+    border: 1px solid var(--line); background: var(--bg); color: var(--fg); cursor: pointer; }
+  .seg button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+  .tools { display: flex; flex-wrap: wrap; gap: .4rem; margin-bottom: 1rem; }
+  .tools button { font-family: var(--mono); font-size: .8rem; }
+  .tools button:hover, .seg button:hover { border-color: var(--accent); }
+  .who { font-size: .9rem; color: var(--muted); margin: -.4rem 0 1rem; min-height: 1.4em; }
+  .log { display: grid; gap: .6rem; }
+  .msg { border-radius: 8px; padding: .7rem .8rem; font-size: .9rem; }
+  .msg .tag { font-size: .72rem; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; margin-bottom: .3rem; }
+  .msg.req { background: var(--code-bg); }
+  .msg.req .tag { color: var(--muted); }
+  .msg.ok { background: var(--accent-soft); }
+  .msg.ok .tag { color: var(--accent); }
+  .msg.err { background: var(--deny-soft); }
+  .msg.err .tag { color: var(--deny); }
+  .msg pre { background: transparent; padding: 0; margin: 0; font-size: .78rem; white-space: pre-wrap; word-break: break-word; }
+  .hidden-note { font-size: .82rem; color: var(--deny); font-weight: 600; margin-bottom: .5rem; }
+  .small { font-size: .88rem; color: var(--muted); }
+  footer { max-width: 880px; margin: 0 auto; padding: 1.5rem 1.25rem 3rem; color: var(--muted); font-size: .88rem; }
+</style>
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="nav">
+  <div class="nav-inner">
+    <strong>datagate</strong>
+    <a href="#why">Why</a>
+    <a href="#how">How it works</a>
+    <a href="#demo">Try it</a>
+    <a href="#run">Run it</a>
+    <a href="https://github.com/yang00333/datagate">GitHub</a>
+  </div>
+</header>
+
+<main id="content">
+  <h1>Deliver your datasets to AI agents, one client at a time.</h1>
+  <p class="lede">datagate is an open-source MCP server that sits in front of your data and gives
+    each client's AI agent exactly the datasets and columns that client is entitled to. Nothing more.</p>
+  <div class="cta">
+    <a class="btn primary" href="#demo">Try the demo</a>
+    <a class="btn" href="https://github.com/yang00333/datagate">View on GitHub</a>
+  </div>
+
+  <section id="why">
+    <h2>A new delivery channel</h2>
+    <p>Data vendors already know how to deliver data: files, cloud shares, warehouse grants. Clients load
+      the whole dataset and their analysts query it.</p>
+    <p>Now those clients want to <em>ask</em>: "How did rice yields in Jiangsu change this year?", answered by
+      Claude, ChatGPT or their own agent, without writing SQL. That needs a second channel, where the agent pulls
+      small pieces of data on demand.</p>
+    <p>The hard part isn't connecting an agent to a database. It's making sure that
+      <strong>each client's agent only sees what that client paid for</strong>, with the same entitlements
+      you already enforce in bulk delivery.</p>
+    <table>
+      <thead><tr><th></th><th>Bulk delivery</th><th>datagate</th></tr></thead>
+      <tbody>
+        <tr><td>Who reads it</td><td>Analysts, pipelines, models</td><td>AI agents</td></tr>
+        <tr><td>What moves</td><td>The whole dataset</td><td>Small answers, on demand</td></tr>
+        <tr><td>Access rules</td><td>Per-client entitlements</td><td>The same per-client entitlements</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section id="how">
+    <h2>How it works</h2>
+    <div class="flow">
+      <div class="card"><span class="num">1 · Catalog</span>
+        <p>You describe datasets, column meanings, and which client can see which columns, in one YAML file.</p></div>
+      <div class="card"><span class="num">2 · Key</span>
+        <p>Each client gets an API key. Only its hash is stored. The key tells datagate who is asking.</p></div>
+      <div class="card"><span class="num">3 · Agent</span>
+        <p>The client adds datagate to their AI tool. Every request is filtered to that client's grants.</p></div>
+    </div>
+    <ul class="checks">
+      <li><strong>Column-level grants.</strong> One client sees regional yields, another also sees farm IDs.</li>
+      <li><strong>Agent-friendly metadata.</strong> Column meanings, freshness, row counts and sample rows, so the agent understands the data before using it.</li>
+      <li><strong>Unknown and forbidden look the same.</strong> A client can't tell whether a dataset it isn't granted exists.</li>
+      <li><strong>Read-only by design.</strong> datagate builds every SQL statement itself.</li>
+    </ul>
+  </section>
+
+  <section id="demo">
+    <h2>Try it: what does each client's agent see?</h2>
+    <p class="small">This runs datagate's access rules in your browser against the demo catalog. The real server
+      works the same way over MCP.</p>
+    <div class="demo">
+      <label id="key-label">1. Which API key is the agent using?</label>
+      <div class="seg" role="group" aria-labelledby="key-label" id="keys"></div>
+      <div class="who" id="who" aria-live="polite"></div>
+      <label id="tool-label">2. What does the agent ask?</label>
+      <div class="tools" role="group" aria-labelledby="tool-label" id="tools"></div>
+      <div class="log" id="log" aria-live="polite"></div>
+    </div>
+    <details>
+      <summary class="small">The catalog behind this demo</summary>
+<pre><code>datasets:
+  crop_yields:   { month, region, farm_id, crop, yield_t_ha }
+  weather_daily: { day, region, rain_mm, temp_max_c }
+
+clients:
+  acme_foods:
+    datasets:
+      crop_yields:
+        columns: [month, region, crop, yield_t_ha]   # no farm_id
+      weather_daily: {}                              # all columns
+  greenfield_research:
+    datasets:
+      weather_daily: {}</code></pre>
+    </details>
+  </section>
+
+  <section id="run">
+    <h2>Run it</h2>
+    <pre><code>git clone https://github.com/yang00333/datagate && cd datagate
+pip install -e ".[dev]"
+python examples/make_demo_data.py
+DATAGATE_API_KEY=demo_acme_key datagate serve --catalog examples/catalog.yaml</code></pre>
+    <h3>Connect it to Claude Desktop</h3>
+<pre><code>{
+  "mcpServers": {
+    "datagate": {
+      "command": "datagate",
+      "args": ["serve", "--catalog", "/absolute/path/to/examples/catalog.yaml"],
+      "env": { "DATAGATE_API_KEY": "demo_acme_key" }
+    }
+  }
+}</code></pre>
+    <p>Then ask: <em>"What datasets do I have? Describe crop_yields."</em></p>
+    <h3>Tools exposed to agents</h3>
+    <table>
+      <thead><tr><th>Tool</th><th>Returns</th></tr></thead>
+      <tbody>
+        <tr><td><code>list_datasets()</code></td><td>Datasets this client can access, with description and freshness</td></tr>
+        <tr><td><code>describe_dataset(dataset, sample_rows=5)</code></td><td>Allowed columns with types and meanings, row count, up to 20 sample rows</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section id="next">
+    <h2>Planned next</h2>
+    <ul>
+      <li><code>query</code> tool: read-only filters and aggregates with row limits</li>
+      <li>Per-client query log, the basis for usage reports and billing</li>
+      <li>Streamable HTTP: one server, many clients by API key</li>
+      <li>Parquet/S3 sources, Snowflake and Databricks backends</li>
+    </ul>
+  </section>
+
+  <section id="about">
+    <h2>About</h2>
+    <p>Built by <strong>Yang Chen</strong>, founding engineer of a centralized data-delivery platform serving
+      30+ PB across 36,000 datasets to hundreds of analysts and clients. datagate brings the same idea,
+      one catalog with per-client entitlements, to AI agents.</p>
+    <p>It's the delivery step after
+      <a href="https://yang00333.github.io/data-to-ai-foundations">Data-to-AI Foundations</a>, which turns messy
+      real-world data into data an AI can trust.</p>
+  </section>
+</main>
+
+<footer>MIT licensed · <a href="https://github.com/yang00333/datagate">github.com/yang00333/datagate</a></footer>
+
+<script>
+(() => {
+  const CATALOG = {
+    crop_yields: {
+      description: "Monthly crop yield per farm and region, in tonnes per hectare.",
+      freshness: "monthly", row_count: 144,
+      columns: {
+        month: ["date", "First day of the month measured"],
+        region: ["text", "Province-level region"],
+        farm_id: ["text", "Internal farm identifier"],
+        crop: ["text", "Crop name, e.g. rice, wheat"],
+        yield_t_ha: ["float", "Yield in tonnes per hectare"],
+      },
+      rows: [
+        { month: "2026-01-01", region: "Jiangsu", farm_id: "JI-000", crop: "wheat", yield_t_ha: 8.74 },
+        { month: "2026-01-01", region: "Jiangsu", farm_id: "JI-001", crop: "wheat", yield_t_ha: 7.25 },
+        { month: "2026-01-01", region: "Jiangsu", farm_id: "JI-002", crop: "rice", yield_t_ha: 8.11 },
+      ],
+    },
+    weather_daily: {
+      description: "Daily weather by region.",
+      freshness: "daily", row_count: 360,
+      columns: {
+        day: ["date", "Calendar day"],
+        region: ["text", "Province-level region"],
+        rain_mm: ["float", "Total rainfall in millimetres"],
+        temp_max_c: ["float", "Daily max temperature in Celsius"],
+      },
+      rows: [
+        { day: "2026-01-01", region: "Jiangsu", rain_mm: 3.3, temp_max_c: 4.1 },
+        { day: "2026-01-01", region: "Henan", rain_mm: 8.3, temp_max_c: 9.7 },
+        { day: "2026-01-01", region: "Heilongjiang", rain_mm: 9.0, temp_max_c: 7.4 },
+      ],
+    },
+  };
+  const all = ds => Object.keys(CATALOG[ds].columns);
+  const CLIENTS = {
+    demo_acme_key: { name: "acme_foods", grants: { crop_yields: ["month", "region", "crop", "yield_t_ha"], weather_daily: all("weather_daily") } },
+    demo_greenfield_key: { name: "greenfield_research", grants: { weather_daily: all("weather_daily") } },
+    wrong_key_123: null,
+  };
+  const KEY_LABELS = { demo_acme_key: "Acme Foods", demo_greenfield_key: "Greenfield Research", wrong_key_123: "Unknown key" };
+  const TOOLS = [
+    ["list_datasets", {}],
+    ["describe_dataset", { dataset: "crop_yields", sample_rows: 3 }],
+    ["describe_dataset", { dataset: "weather_daily", sample_rows: 3 }],
+  ];
+
+  let key = "demo_acme_key";
+
+  function call(tool, args) {
+    const client = CLIENTS[key];
+    if (!client) return { error: "DATAGATE_API_KEY does not match any client in the catalog." };
+    if (tool === "list_datasets") {
+      return { result: Object.keys(client.grants).map(n => ({ name: n, description: CATALOG[n].description, freshness: CATALOG[n].freshness })) };
+    }
+    const ds = args.dataset;
+    if (!(ds in client.grants)) return { error: `No dataset named '${ds}' is available to you.` };
+    const allowed = client.grants[ds], meta = CATALOG[ds];
+    const hidden = all(ds).filter(c => !allowed.includes(c));
+    return {
+      hidden,
+      result: {
+        name: ds, description: meta.description, freshness: meta.freshness, row_count: meta.row_count,
+        columns: allowed.map(c => ({ name: c, type: meta.columns[c][0], description: meta.columns[c][1] })),
+        sample_rows: meta.rows.slice(0, args.sample_rows).map(r => Object.fromEntries(allowed.map(c => [c, r[c]]))),
+      },
+    };
+  }
+
+  const $ = id => document.getElementById(id);
+  function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+
+  function renderKeys() {
+    const box = $("keys"); box.innerHTML = "";
+    for (const k of Object.keys(CLIENTS)) {
+      const b = el("button", null, KEY_LABELS[k]);
+      b.setAttribute("aria-pressed", String(k === key));
+      b.onclick = () => { key = k; renderKeys(); $("log").innerHTML = ""; run(...TOOLS[0]); };
+      box.appendChild(b);
+    }
+    const c = CLIENTS[key];
+    $("who").textContent = c ? `Key ${key} → client ${c.name}` : `Key ${key} → no matching client`;
+  }
+
+  function renderTools() {
+    const box = $("tools");
+    for (const [tool, args] of TOOLS) {
+      const label = tool === "list_datasets" ? "list_datasets()" : `describe_dataset("${args.dataset}")`;
+      const b = el("button", null, label);
+      b.onclick = () => run(tool, args);
+      box.appendChild(b);
+    }
+  }
+
+  function run(tool, args) {
+    const log = $("log"); log.innerHTML = "";
+    const req = el("div", "msg req");
+    req.appendChild(el("div", "tag", "Agent → datagate"));
+    req.appendChild(el("pre", null, `${tool}(${JSON.stringify(args)})`));
+    log.appendChild(req);
+    const out = call(tool, args);
+    const res = el("div", "msg " + (out.error ? "err" : "ok"));
+    res.appendChild(el("div", "tag", out.error ? "datagate → agent · error" : "datagate → agent"));
+    if (out.hidden && out.hidden.length) res.appendChild(el("div", "hidden-note", `Hidden from this client: ${out.hidden.join(", ")}`));
+    res.appendChild(el("pre", null, out.error ? out.error : JSON.stringify(out.result, null, 2)));
+    log.appendChild(res);
+  }
+
+  renderKeys(); renderTools(); run(...TOOLS[0]);
+})();
+</script>
+</body>
+</html>

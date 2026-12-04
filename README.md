@@ -15,6 +15,8 @@ Nothing more.
 - **Read-only by design.** datagate builds every SQL statement itself; agents never send raw SQL (yet).
 - **Unknown and forbidden look the same.** A client can't tell whether a dataset it isn't granted exists.
 
+> Live demo: https://yang00333.github.io/datagate
+>
 > Status: early (v0.1). Works with SQLite and DuckDB. Tools: `list_datasets`, `describe_dataset`.
 
 ## Quick start (5 minutes)
