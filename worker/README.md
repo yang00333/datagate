@@ -1,0 +1,57 @@
+# datagate demo agent
+
+A small Cloudflare Worker that powers the "talk to an agent" box on
+[yang00333.github.io/datagate](https://yang00333.github.io/datagate). Visitors need no install
+and no API key: the worker holds a Gemini key as a secret, runs the agent loop, and executes
+datagate's tools (`docs/gate.js`, the same access rules as the Python server) on the demo data.
+
+```
+page ──POST /chat {client, messages}──▶ worker ──▶ Gemini (function calling)
+                                          │  ▲
+                                          ▼  │ tool results
+                                   datagate rules on demo data
+```
+
+## Safety limits built in
+
+- The API key lives only in the worker's secrets. It is never sent to the browser.
+- Only the GitHub page (and `localhost:8000` for testing) may call it (`ALLOWED_ORIGINS`).
+- 600 characters per message, 12 messages per conversation, 6 model calls per question, 800 output tokens.
+- 10 questions per minute per visitor IP (`LIMITER` binding, when configured).
+- The agent can only see the demo data, through the same entitlements as each demo client.
+
+Also set a **spending limit or budget alert** on the Google project that owns the key.
+
+## Deploy option A: from your phone or browser (no tools)
+
+1. Create a Gemini API key at [aistudio.google.com](https://aistudio.google.com) → *Get API key*.
+2. In the [Cloudflare dashboard](https://dash.cloudflare.com): *Workers & Pages* → *Create* →
+   *Create Worker* → name it `datagate-demo-agent` → *Deploy*.
+3. *Edit code*, delete everything, paste the contents of `worker/dist/datagate-demo-agent.js`, *Deploy*.
+4. *Settings* → *Variables and Secrets* → add a **Secret** named `GEMINI_API_KEY` with your key.
+5. Copy the worker URL (like `https://datagate-demo-agent.<you>.workers.dev`) and check
+   `<url>/health` shows `{"ok":true}`.
+6. In `docs/index.html`, put the URL in `<meta name="datagate-agent-url" content="...">` and push.
+
+Optional: under *Settings* add variables `MODEL` (default `gemini-3.5-flash-lite`) and
+`ALLOWED_ORIGINS`, and a rate-limiting binding named `LIMITER`.
+
+## Deploy option B: with wrangler
+
+```bash
+cd worker
+npx wrangler login
+npx wrangler secret put GEMINI_API_KEY
+npx wrangler deploy
+```
+
+`wrangler.toml` already sets the model, allowed origins and the rate limit.
+
+## After changing the demo data or tools
+
+```bash
+python examples/make_demo_data.py
+python scripts/build_site_data.py   # docs/demo-data.json
+python scripts/bundle_worker.py     # worker/dist/datagate-demo-agent.js
+node worker/test.mjs                # offline tests with a fake model
+```

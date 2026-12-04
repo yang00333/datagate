@@ -1,0 +1,72 @@
+// Offline test of the demo agent worker: Gemini is replaced by a scripted fake.
+//   node worker/test.mjs
+import assert from "node:assert/strict";
+import worker, { runAgent } from "./src/index.js";
+
+const env = { GEMINI_API_KEY: "test-key", ALLOWED_ORIGINS: "https://yang00333.github.io" };
+
+// A fake model: first asks for data quality, then a query, then answers using the query result.
+function fakeGemini(script) {
+  const sent = [];
+  const fetchImpl = async (url, init) => {
+    const body = JSON.parse(init.body);
+    sent.push({ url, headers: init.headers, body });
+    const parts = script(sent.length, body);
+    return new Response(JSON.stringify({ candidates: [{ content: { role: "model", parts } }] }), { status: 200 });
+  };
+  return { fetchImpl, sent };
+}
+
+// 1. Tool calls run through datagate's rules and results go back to the model.
+{
+  const { fetchImpl, sent } = fakeGemini((n, body) => {
+    if (n === 1) return [{ functionCall: { name: "get_data_quality", args: { dataset: "test_capacity_plan" } }, thoughtSignature: "sig1" }];
+    if (n === 2) return [{ functionCall: { name: "query", args: { dataset: "test_capacity_plan",
+      where: [{ column: "capacity_gap_hours", op: "<", value: "0" }], aggregate: [{ fn: "count" }] } } }];
+    const last = body.contents.at(-1).parts[0].functionResponse.response.result;
+    return [{ text: `There are ${last.rows[0].count} short days.` }];
+  });
+  const out = await runAgent(env, "test_ops", [{ role: "user", text: "Short of tester hours?" }], fetchImpl);
+  assert.equal(out.trace.length, 2);
+  assert.equal(out.trace[0].result.status, "success");
+  assert.match(out.answer, /There are \d+ short days\./);
+  assert.equal(sent[0].headers["x-goog-api-key"], "test-key");
+  assert.ok(!sent[0].url.includes("test-key"), "key must not be in the URL");
+  assert.equal(sent[1].body.contents[1].parts[0].thoughtSignature, "sig1", "model turns are sent back unchanged");
+  assert.ok(sent[0].body.tools[0].functionDeclarations.find(d => d.name === "list_datasets").parameters === undefined);
+}
+
+// 2. A supplier's agent cannot reach hidden columns, and the error goes back to the model.
+{
+  const { fetchImpl } = fakeGemini(n => n === 1
+    ? [{ functionCall: { name: "query", args: { dataset: "test_capacity_plan", select: ["tester_hours"] } } }]
+    : [{ text: "Your access does not include tester hours." }]);
+  const out = await runAgent(env, "materials_supplier", [{ role: "user", text: "Tester hours?" }], fetchImpl);
+  assert.match(out.trace[0].error, /Unknown column 'tester_hours'/);
+}
+
+// 3. HTTP layer: CORS, validation, missing key.
+const req = (body, origin = "https://yang00333.github.io") => new Request("https://w.example/chat", {
+  method: "POST", headers: { "content-type": "application/json", Origin: origin }, body: JSON.stringify(body) });
+{
+  let res = await worker.fetch(req({ client: "pond_ops", messages: [{ role: "user", text: "hi" }] }, "https://evil.example"), env);
+  assert.equal(res.status, 403);
+  res = await worker.fetch(req({ client: "admin", messages: [{ role: "user", text: "hi" }] }), env);
+  assert.equal(res.status, 400);
+  res = await worker.fetch(req({ client: "pond_ops", messages: [{ role: "user", text: "x".repeat(601) }] }), env);
+  assert.equal(res.status, 400);
+  res = await worker.fetch(req({ client: "pond_ops", messages: [{ role: "user", text: "hi" }] }), {});
+  assert.equal(res.status, 503); // default origin is the GitHub page; with no API key the worker says so
+  res = await worker.fetch(new Request("https://w.example/chat", { method: "OPTIONS", headers: { Origin: "https://yang00333.github.io" } }), env);
+  assert.equal(res.status, 204);
+  assert.equal(res.headers.get("access-control-allow-origin"), "https://yang00333.github.io");
+}
+
+// 4. Rate limit is honoured when configured.
+{
+  const res = await worker.fetch(req({ client: "pond_ops", messages: [{ role: "user", text: "hi" }] }),
+    { ...env, LIMITER: { limit: async () => ({ success: false }) } });
+  assert.equal(res.status, 429);
+}
+
+console.log("worker tests passed");

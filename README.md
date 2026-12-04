@@ -14,12 +14,13 @@ Nothing more.
   so the agent understands the data before querying it.
 - **Quality evidence for agents.** `get_data_quality` reads the pipeline's own run report: when the data
   was validated, which checks passed, and how many rows were held back and why.
-- **Read-only by design.** datagate builds every SQL statement itself; agents never send raw SQL (yet).
+- **Read-only by design.** Agents ask structured questions (filters, group-by, aggregates); datagate checks
+  every column against the client's grants and builds the SQL itself. Agents never send raw SQL.
 - **Unknown and forbidden look the same.** A client can't tell whether a dataset it isn't granted exists.
 
-> Live demo: https://yang00333.github.io/datagate
+> Live demo: https://yang00333.github.io/datagate (talk to an agent connected to datagate, no install)
 >
-> Status: early (v0.1). Works with SQLite and DuckDB. Tools: `list_datasets`, `describe_dataset`, `get_data_quality`.
+> Status: early (v0.1). Works with SQLite and DuckDB. Tools: `list_datasets`, `describe_dataset`, `get_data_quality`, `query`.
 
 The demo serves real outputs from two [Data-to-AI Foundations](https://github.com/yang00333/data-to-ai-foundations)
 pipeline runs: **agriculture** (fish-pond water quality) and **manufacturing** (semiconductor test planning),
@@ -90,10 +91,12 @@ Create a client key with `datagate new-key`. Give the key to the client and put 
 | `list_datasets()` | Datasets this client can access, with description and freshness |
 | `describe_dataset(dataset, sample_rows=5)` | Allowed columns with types and meanings, row count, up to 20 sample rows |
 | `get_data_quality(dataset)` | Validation time, checks passed or failed, rows held back and why |
+| `query(dataset, select, where, group_by, aggregate, order_by, limit)` | Read-only filters and aggregates over granted columns, up to 100 rows |
 
 ## Roadmap
 
-- [ ] `query` tool: read-only, structured filters and aggregates, row limits
+- [x] `query` tool: read-only, structured filters and aggregates, row limits
+- [x] Live demo agent on the web page, no install ([worker/](worker/README.md))
 - [ ] Query log per client (who asked what, when), the basis for usage reporting and billing
 - [ ] Generate `catalog.yaml` straight from a Data-to-AI Foundations run
 - [ ] `get_usage` tool
@@ -106,7 +109,8 @@ Create a client key with `datagate new-key`. Give the key to the client and put 
 pip install -e ".[dev]"
 pytest
 # after changing the example catalog or data, refresh the web demo:
-python examples/make_demo_data.py && python scripts/build_site_data.py
+python examples/make_demo_data.py && python scripts/build_site_data.py && python scripts/bundle_worker.py
+node worker/test.mjs   # demo agent worker, offline with a fake model
 ```
 
 MIT licensed.

@@ -9,8 +9,12 @@ from typing import Any
 from .backends import Backend
 from .catalog import Catalog, Client
 from .quality import summarize
+from .query import QueryError, build_sql
 
 MAX_SAMPLE_ROWS = 20
+
+
+__all__ = ["Gate", "NotFound", "QueryError"]
 
 
 class NotFound(LookupError):
@@ -21,7 +25,9 @@ def _jsonable(value: Any) -> Any:
     if isinstance(value, (_dt.date, _dt.datetime, _dt.time)):
         return value.isoformat()
     if isinstance(value, decimal.Decimal):
-        return float(value)
+        value = float(value)
+    if isinstance(value, float):
+        return round(value, 4)
     if isinstance(value, bytes):
         return f"<{len(value)} bytes>"
     return value
@@ -73,3 +79,15 @@ class Gate:
         if ds.quality is None:
             return {"name": dataset, "status": "unknown", "note": "No quality report is configured."}
         return {"name": dataset, **summarize(ds.quality)}
+
+    def query(self, dataset: str, **spec: Any) -> dict[str, Any]:
+        allowed = self._allowed_columns(dataset)
+        ds = self.catalog.datasets[dataset]
+        sql, params, limit, _ = build_sql(spec, ds, allowed)
+        rows = self.backend.run(sql, params)
+        return {
+            "dataset": dataset,
+            "rows": [{k: _jsonable(v) for k, v in r.items()} for r in rows[:limit]],
+            "row_count": min(len(rows), limit),
+            "truncated": len(rows) > limit,
+        }

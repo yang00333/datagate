@@ -17,6 +17,7 @@ def quote_ident(name: str) -> str:
 class Backend(Protocol):
     def sample(self, table: str, columns: tuple[str, ...], limit: int) -> list[dict[str, Any]]: ...
     def row_count(self, table: str) -> int: ...
+    def run(self, sql: str, params: list[Any]) -> list[dict[str, Any]]: ...
     def close(self) -> None: ...
 
 
@@ -25,8 +26,8 @@ class SQLiteBackend:
         # mode=ro opens the file read-only; it fails if the file does not exist
         self._conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, check_same_thread=False)
 
-    def _fetch(self, sql: str) -> tuple[list[str], list[tuple]]:
-        cur = self._conn.execute(sql)
+    def _fetch(self, sql: str, params: list[Any] | None = None) -> tuple[list[str], list[tuple]]:
+        cur = self._conn.execute(sql, params or [])
         names = [d[0] for d in cur.description]
         return names, cur.fetchall()
 
@@ -38,6 +39,10 @@ class SQLiteBackend:
     def row_count(self, table):
         _, rows = self._fetch(f"SELECT COUNT(*) FROM {quote_ident(table)}")
         return int(rows[0][0])
+
+    def run(self, sql, params):
+        names, rows = self._fetch(sql, params)
+        return [dict(zip(names, r)) for r in rows]
 
     def close(self):
         self._conn.close()
@@ -51,8 +56,8 @@ class DuckDBBackend:
             raise RuntimeError("DuckDB backend needs: pip install 'datagate[duckdb]'") from exc
         self._conn = duckdb.connect(str(path), read_only=True)
 
-    def _fetch(self, sql: str) -> tuple[list[str], list[tuple]]:
-        cur = self._conn.execute(sql)
+    def _fetch(self, sql: str, params: list[Any] | None = None) -> tuple[list[str], list[tuple]]:
+        cur = self._conn.execute(sql, params or [])
         names = [d[0] for d in cur.description]
         return names, cur.fetchall()
 
@@ -64,6 +69,10 @@ class DuckDBBackend:
     def row_count(self, table):
         _, rows = self._fetch(f"SELECT COUNT(*) FROM {quote_ident(table)}")
         return int(rows[0][0])
+
+    def run(self, sql, params):
+        names, rows = self._fetch(sql, params)
+        return [dict(zip(names, r)) for r in rows]
 
     def close(self):
         self._conn.close()

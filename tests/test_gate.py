@@ -72,7 +72,7 @@ def test_mcp_tools_end_to_end(catalog):
 
     async def run():
         tools = {t.name for t in await server.list_tools()}
-        assert tools == {"list_datasets", "describe_dataset", "get_data_quality"}
+        assert tools == {"list_datasets", "describe_dataset", "get_data_quality", "query"}
         return (
             await server.call_tool("describe_dataset", {"dataset": "pond_conditions", "sample_rows": 2}),
             await server.call_tool("get_data_quality", {"dataset": "pond_conditions"}),

@@ -13,11 +13,12 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from .backends import open_backend
 from .catalog import Catalog
-from .gate import Gate, NotFound
+from .gate import Gate, NotFound, QueryError
 
 INSTRUCTIONS = (
     "datagate gives you read-only access to curated datasets. "
     "Call list_datasets first, then describe_dataset to see columns and sample rows. "
+    "Use query to filter, group and aggregate; never guess numbers. "
     "Call get_data_quality before relying on a dataset, and mention any failed checks or "
     "held-back rows to the user."
 )
@@ -69,6 +70,36 @@ def build_server(gate: Gate) -> MCPServer:
         try:
             return gate.get_data_quality(dataset)
         except NotFound as exc:
+            raise ToolError(str(exc)) from None
+
+    @server.tool()
+    def query(
+        dataset: str,
+        select: list[str] | None = None,
+        where: list[dict[str, Any]] | None = None,
+        group_by: list[str] | None = None,
+        aggregate: list[dict[str, Any]] | None = None,
+        order_by: dict[str, Any] | None = None,
+        limit: int = 50,
+    ) -> dict[str, Any]:
+        """Read-only question over one dataset, without SQL. Only your granted columns are usable.
+
+        Args:
+            dataset: dataset name from list_datasets
+            select: columns to return (omit for all; not used with group_by/aggregate)
+            where: filters, all must match, e.g. [{"column": "pond_id", "op": "=", "value": "P1"}].
+                Operators: = != > >= < <=
+            group_by: columns to group by, e.g. ["pond_id"]
+            aggregate: e.g. [{"fn": "min", "column": "do_mg_l"}, {"fn": "count"}].
+                fn is count, sum, avg, min or max; results are named like "min_do_mg_l" or "count"
+            order_by: e.g. {"column": "min_do_mg_l", "desc": false}
+            limit: max rows to return (1-100, default 50)
+        """
+        spec = {"select": select, "where": where, "group_by": group_by,
+                "aggregate": aggregate, "order_by": order_by, "limit": limit}
+        try:
+            return gate.query(dataset, **{k: v for k, v in spec.items() if v is not None})
+        except (NotFound, QueryError) as exc:
             raise ToolError(str(exc)) from None
 
     return server

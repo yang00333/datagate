@@ -1,0 +1,79 @@
+"""The web demo (docs/gate.js) must give the same answers as the real server."""
+
+import json
+import math
+import shutil
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from datagate.gate import NotFound, QueryError
+
+ROOT = Path(__file__).parent.parent
+pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+
+CALLS = [
+    ("pond_ops", "list_datasets", {}),
+    ("feed_partner", "describe_dataset", {"dataset": "pond_conditions", "sample_rows": 3}),
+    ("materials_supplier", "describe_dataset", {"dataset": "test_capacity_plan", "sample_rows": 2}),
+    ("test_ops", "get_data_quality", {"dataset": "test_capacity_plan"}),
+    ("feed_partner", "get_data_quality", {"dataset": "test_capacity_plan"}),
+    ("pond_ops", "query", {"dataset": "pond_conditions", "select": ["ts", "do_min_mg_l"],
+                           "where": [{"column": "do_min_mg_l", "op": "<", "value": "4.8"}],
+                           "order_by": {"column": "do_min_mg_l"}, "limit": 5}),
+    ("pond_ops", "query", {"dataset": "pond_conditions", "group_by": ["low_oxygen"],
+                           "aggregate": [{"fn": "count"}, {"fn": "avg", "column": "do_mg_l"},
+                                         {"fn": "max", "column": "water_temp_c"}],
+                           "order_by": {"column": "count", "desc": True}}),
+    ("test_ops", "query", {"dataset": "test_capacity_plan", "group_by": ["product_id"],
+                           "aggregate": [{"fn": "sum", "column": "capacity_gap_hours"},
+                                         {"fn": "min", "column": "material_cover_ratio"}],
+                           "order_by": {"column": "product_id"}}),
+    ("test_ops", "query", {"dataset": "test_capacity_plan",
+                           "where": [{"column": "capacity_gap_hours", "op": "<", "value": 0},
+                                     {"column": "product_id", "op": "=", "value": "PA-100"}],
+                           "aggregate": [{"fn": "count"}]}),
+    ("materials_supplier", "query", {"dataset": "test_capacity_plan", "select": ["tester_hours"]}),
+    ("feed_partner", "query", {"dataset": "pond_conditions", "limit": 3}),
+    ("pond_ops", "query", {"dataset": "pond_conditions", "aggregate": [{"fn": "median", "column": "ph"}]}),
+]
+
+
+def python_call(gate_for, client, tool, args):
+    gate = gate_for(client)
+    try:
+        if tool == "list_datasets":
+            return {"result": gate.list_datasets()}
+        if tool == "describe_dataset":
+            return {"result": gate.describe_dataset(args["dataset"], args.get("sample_rows", 5))}
+        if tool == "get_data_quality":
+            return {"result": gate.get_data_quality(args["dataset"])}
+        spec = dict(args)
+        return {"result": gate.query(spec.pop("dataset"), **spec)}
+    except (NotFound, QueryError) as exc:
+        return {"error": str(exc)}
+
+
+def close(a, b):
+    if isinstance(a, float) or isinstance(b, float):
+        return isinstance(a, (int, float)) and isinstance(b, (int, float)) and math.isclose(a, b, abs_tol=1e-4)
+    if isinstance(a, dict) and isinstance(b, dict):
+        return a.keys() == b.keys() and all(close(a[k], b[k]) for k in a)
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(close(x, y) for x, y in zip(a, b))
+    return a == b
+
+
+def test_js_gate_matches_python_gate(gate_for):
+    env = {**os.environ, "PYTHONPATH": str(ROOT)}
+    for script in ("examples/make_demo_data.py", "scripts/build_site_data.py"):
+        subprocess.run([sys.executable, str(ROOT / script)], check=True, cwd=ROOT, env=env, capture_output=True)
+    payload = json.dumps([[f"demo_{c}_key", t, a] for c, t, a in CALLS])
+    js = json.loads(subprocess.run(["node", str(ROOT / "tests/js_runner.mjs")], input=payload,
+                                   capture_output=True, text=True, check=True).stdout)
+    for (client, tool, args), js_out in zip(CALLS, js):
+        py_out = python_call(gate_for, client, tool, args)
+        assert close(py_out, js_out), f"{client} {tool} {args}\npy: {py_out}\njs: {js_out}"
