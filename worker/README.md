@@ -33,7 +33,7 @@ Also set a **spending limit or budget alert** on the Google project that owns th
    `<url>/health` shows `{"ok":true}`.
 6. In `docs/index.html`, put the URL in `<meta name="datagate-agent-url" content="...">` and push.
 
-Optional: under *Settings* add variables `MODEL` (default `gemini-3.5-flash-lite`) and
+Optional: under *Settings* add variables `MODEL` (default `gemini-3.1-flash-lite`) and
 `ALLOWED_ORIGINS`, and a rate-limiting binding named `LIMITER`.
 
 ## Deploy option B: with wrangler

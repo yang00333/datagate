@@ -4,7 +4,7 @@ compatibility_date = "2026-11-01"
 
 [vars]
 # Any Gemini model with function calling. A Flash-Lite model keeps the demo cheap.
-MODEL = "gemini-3.5-flash-lite"
+MODEL = "gemini-3.1-flash-lite"
 # Pages allowed to call this worker (comma-separated).
 ALLOWED_ORIGINS = "https://yang00333.github.io,http://localhost:8000"
 

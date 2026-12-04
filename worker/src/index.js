@@ -65,7 +65,7 @@ function preview(out) {
 }
 
 async function callGemini(env, client, contents, fetchImpl) {
-  const model = env.MODEL || "gemini-3.5-flash-lite";
+  const model = env.MODEL || "gemini-3.1-flash-lite";
   const res = await fetchImpl(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
     method: "POST",
     headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY },
