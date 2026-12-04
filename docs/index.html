@@ -371,10 +371,19 @@ async function ask(text) {
   chat.appendChild(wait);
   history.push({ role: "user", text });
   try {
-    const res = await fetch(AGENT_URL.replace(/\/$/, "") + "/chat", {
-      method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ client, messages: history.slice(-12) }),
-    });
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 60000);
+    let res;
+    try {
+      res = await fetch(AGENT_URL.replace(/\/$/, "") + "/chat", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ client, messages: history.slice(-12) }), signal: ctrl.signal,
+      });
+    } catch (netErr) {
+      throw new Error(netErr.name === "AbortError"
+        ? "No reply from the agent server after 60 seconds. Some networks (for example in mainland China) block it; you can still use \u201cCall the tools yourself\u201d below."
+        : "Couldn't reach the agent server. Some networks (for example in mainland China) block it; you can still use \u201cCall the tools yourself\u201d below.");
+    } finally { clearTimeout(timer); }
     const data = await res.json();
     wait.remove();
     if (!res.ok) throw new Error((data.error || "The agent couldn't answer. Try again in a moment.") + (data.detail ? `\n\nDetails: ${data.status || ""} ${data.detail}` : ""));
