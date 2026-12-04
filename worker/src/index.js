@@ -133,6 +133,19 @@ export default {
     if (request.method === "OPTIONS") return new Response(null, { status: cors ? 204 : 403, headers: cors || {} });
     if (url.pathname === "/health") {
       const where = { colo: request.cf?.colo || null, country: request.cf?.country || null };
+      if (url.searchParams.get("agent") === "1") {
+        // Full end-to-end check: one real agent run with tools, so problems in later steps show up too.
+        if (env.LIMITER) {
+          const { success } = await env.LIMITER.limit({ key: "health-agent" });
+          if (!success) return json({ ok: false, problem: "rate_limited_check", ...where }, 200, cors || {});
+        }
+        try {
+          const out = await runAgent(env, "test_ops", [{ role: "user", text: "Which days was PA-100 short of tester hours?" }]);
+          return json({ ok: true, answer: out.answer, tools: out.trace.map(t => t.tool + (t.error ? " (refused)" : "")), ...where }, 200, cors || {});
+        } catch (e) {
+          return json({ ok: false, problem: e.kind || "error", status: e.status || null, detail: e.detail || String(e.message || e).slice(0, 240), ...where }, 200, cors || {});
+        }
+      }
       if (url.searchParams.get("model") !== "1") return json({ ok: true }, 200, cors || {});
       // Deep check: one tiny Gemini call, to see whether the model answers from where this Worker runs.
       if (!env.GEMINI_API_KEY) return json({ ok: false, problem: "no_key", ...where }, 503, cors || {});

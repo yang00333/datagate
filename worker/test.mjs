@@ -85,6 +85,10 @@ const req = (body, origin = "https://yang00333.github.io") => new Request("https
   globalThis.fetch = async () => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: "OK" }] } }] }));
   res = await worker.fetch(new Request("https://w.example/health?model=1"), env);
   assert.equal((await res.json()).ok, true);
+  res = await worker.fetch(new Request("https://w.example/health?agent=1"), env);
+  body = await res.json();
+  assert.equal(body.ok, true);
+  assert.equal(body.answer, "OK");
   globalThis.fetch = realFetch;
 }
 
