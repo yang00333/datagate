@@ -8,16 +8,16 @@
 <meta name="description" content="An open-source MCP server that gives each client's AI agent only the data it is entitled to, plus the evidence of how far to trust it.">
 <style>
   :root {
-    --bg: #fbfbf9; --fg: #1d1f1e; --muted: #5d6360; --line: #e2e4e0;
-    --card: #ffffff; --accent: #1f7a55; --accent-soft: #e5f2ec; --deny: #a63d32; --deny-soft: #f8e9e6;
-    --code-bg: #f2f3f0;
+    --bg: #fbf8f3; --fg: #1f1a14; --muted: #6b6257; --line: #ebe4d8;
+    --card: #ffffff; --accent: #c2410c; --accent-soft: #fdeee5; --deny: #9f1d35; --deny-soft: #fbe8ec;
+    --code-bg: #f5efe6;
     --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   }
   @media (prefers-color-scheme: dark) {
     :root {
-      --bg: #141615; --fg: #e8eae7; --muted: #a0a6a2; --line: #2b2f2d;
-      --card: #1b1e1c; --accent: #5cc495; --accent-soft: #1d3329; --deny: #ec8a7e; --deny-soft: #3a2320;
-      --code-bg: #202422;
+      --bg: #17140f; --fg: #efe9e1; --muted: #a89e91; --line: #2f2a22;
+      --card: #1e1a14; --accent: #f08a4b; --accent-soft: #3a2416; --deny: #f2899b; --deny-soft: #3b1d24;
+      --code-bg: #241f18;
     }
   }
   * { box-sizing: border-box; }
@@ -45,7 +45,7 @@
   .btn { display: inline-block; padding: .6rem 1rem; border-radius: 8px; text-decoration: none;
     border: 1px solid var(--line); color: var(--fg); background: var(--card); font-weight: 600; font-size: .95rem; }
   .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-  @media (prefers-color-scheme: dark) { .btn.primary { color: #0d1a14; } }
+  @media (prefers-color-scheme: dark) { .btn.primary { color: #1a0f07; } }
   code, pre { font-family: var(--mono); font-size: .86rem; }
   code { background: var(--code-bg); padding: .1rem .3rem; border-radius: 4px; }
   pre { background: var(--code-bg); padding: 1rem; border-radius: 8px; overflow-x: auto; line-height: 1.5; margin: .6rem 0 1rem; }
@@ -96,7 +96,7 @@
 .chat { display: grid; grid-template-columns: minmax(0, 1fr); gap: .6rem; margin: .4rem 0 .8rem; }
   .bubble { padding: .65rem .85rem; border-radius: 12px; max-width: 92%; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .95rem; }
   .bubble.user { justify-self: end; background: var(--accent); color: #fff; }
-  @media (prefers-color-scheme: dark) { .bubble.user { color: #0d1a14; } }
+  @media (prefers-color-scheme: dark) { .bubble.user { color: #1a0f07; } }
   .bubble.agent { justify-self: start; background: var(--bg); border: 1px solid var(--line); }
   .bubble.thinking { color: var(--muted); font-style: italic; }
   .bubble.error { border-color: var(--deny); color: var(--deny); }
