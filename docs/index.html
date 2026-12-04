@@ -372,7 +372,7 @@ async function ask(text) {
   history.push({ role: "user", text });
   try {
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 60000);
+    const timer = setTimeout(() => ctrl.abort(), 90000);
     let res;
     try {
       res = await fetch(AGENT_URL.replace(/\/$/, "") + "/chat", {
@@ -381,7 +381,7 @@ async function ask(text) {
       });
     } catch (netErr) {
       throw new Error(netErr.name === "AbortError"
-        ? "No reply from the agent server after 60 seconds. Some networks (for example in mainland China) block it; you can still use \u201cCall the tools yourself\u201d below."
+        ? "No reply from the agent server after 90 seconds. Some networks (for example in mainland China) block it; you can still use \u201cCall the tools yourself\u201d below."
         : "Couldn't reach the agent server. Some networks (for example in mainland China) block it; you can still use \u201cCall the tools yourself\u201d below.");
     } finally { clearTimeout(timer); }
     const data = await res.json();
