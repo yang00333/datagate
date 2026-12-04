@@ -22,6 +22,13 @@ page ──POST /chat {client, messages}──▶ worker ──▶ Gemini (funct
 
 Also set a **spending limit or budget alert** on the Google project that owns the key.
 
+## Why the Worker is pinned to a US region
+
+`wrangler.toml` sets `[placement] region = "gcp:us-east4"`. Cloudflare normally runs a Worker in the data center
+nearest the visitor, and visitors from mainland China usually land in Hong Kong, where the Gemini API answers
+`400 User location is not supported for the API use`. Pinning the Worker near a US region keeps every Gemini
+call coming from a supported location. (Dashboard deploys: set the same under *Settings → Runtime → Placement*.)
+
 ## Deploy option A: from your phone or browser (no tools)
 
 1. Create a Gemini API key at [aistudio.google.com](https://aistudio.google.com) → *Get API key*.

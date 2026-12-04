@@ -2,6 +2,12 @@ name = "datagate-demo-agent"
 main = "src/index.js"
 compatibility_date = "2026-11-01"
 
+# Run the Worker next to a US cloud region instead of the data center nearest each visitor.
+# Without this, visitors from mainland China are served from Hong Kong, and Gemini rejects
+# requests from there with 400 "User location is not supported for the API use".
+[placement]
+region = "gcp:us-east4"
+
 [vars]
 # Any Gemini model with function calling. A Flash-Lite model keeps the demo cheap.
 MODEL = "gemini-3.1-flash-lite"
