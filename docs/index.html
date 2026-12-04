@@ -377,7 +377,7 @@ async function ask(text) {
     });
     const data = await res.json();
     wait.remove();
-    if (!res.ok) throw new Error(data.error || "The agent couldn't answer. Try again in a moment.");
+    if (!res.ok) throw new Error((data.error || "The agent couldn't answer. Try again in a moment.") + (data.detail ? `\n\nDetails: ${data.status || ""} ${data.detail}` : ""));
     chat.appendChild(el("div", "bubble agent", data.answer));
     history.push({ role: "assistant", text: data.answer });
     showTrace(data.trace);

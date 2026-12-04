@@ -81,6 +81,7 @@ const req = (body, origin = "https://yang00333.github.io") => new Request("https
   body = await res.json();
   assert.equal(body.ok, false);
   assert.equal(body.problem, "location");
+  assert.match(body.detail, /location is not supported/);
   globalThis.fetch = async () => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: "OK" }] } }] }));
   res = await worker.fetch(new Request("https://w.example/health?model=1"), env);
   assert.equal((await res.json()).ok, true);

@@ -86,6 +86,7 @@ async function callGemini(env, client, contents, fetchImpl) {
       : res.status === 401 || res.status === 403 ? "bad_key"
       : "model_error";
     err.status = res.status;
+    err.detail = text.replace(/AIza[0-9A-Za-z_-]{20,}/g, "[key]").slice(0, 240); // Gemini's own message, key-free
     throw err;
   }
   return res.json();
@@ -139,7 +140,8 @@ export default {
         await callGemini(env, "health_check", [{ role: "user", parts: [{ text: "Reply with OK." }] }], fetch);
         return json({ ok: true, model: env.MODEL || "gemini-3.1-flash-lite", ...where }, 200, cors || {});
       } catch (e) {
-        return json({ ok: false, problem: e.kind || "error", status: e.status || null, ...where }, 502, cors || {});
+        // 200 so any browser or fetch tool can read the diagnosis
+        return json({ ok: false, problem: e.kind || "error", status: e.status || null, detail: e.detail || String(e.message || e).slice(0, 240), ...where }, 200, cors || {});
       }
     }
     if (!cors) return json({ error: "Origin not allowed." }, 403, {});
@@ -161,7 +163,7 @@ export default {
       return json(await runAgent(env, body.client, body.messages), 200, cors);
     } catch (e) {
       console.error(e);
-      return json({ error: FAILURES[e.kind] || "The demo agent is busy right now. Please try again shortly.", problem: e.kind || "error" }, 502, cors);
+      return json({ error: FAILURES[e.kind] || "The demo agent is busy right now. Please try again shortly.", problem: e.kind || "error", status: e.status || null, detail: e.detail || null }, 502, cors);
     }
   },
 };
