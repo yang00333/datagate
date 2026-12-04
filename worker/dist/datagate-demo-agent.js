@@ -276,8 +276,35 @@ function preview(out) {
   return { result: r };
 }
 
+// Models to try, in order. Free-tier models can return 503 "high demand" for a while, so a busy
+// model falls through to the next one. Override with MODEL / FALLBACK_MODELS (comma-separated).
+function modelChain(env) {
+  const first = env.MODEL || "gemini-3.1-flash-lite";
+  const rest = (env.FALLBACK_MODELS || "gemini-3.5-flash").split(",").map(m => m.trim()).filter(Boolean);
+  return [first, ...rest.filter(m => m !== first)];
+}
+
+const RETRYABLE = new Set([429, 500, 503, 504]);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
 async function callGemini(env, client, contents, fetchImpl) {
-  const model = env.MODEL || "gemini-3.1-flash-lite";
+  let last;
+  for (const model of modelChain(env)) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        return await callModel(env, model, client, contents, fetchImpl);
+      } catch (e) {
+        last = e;
+        if (e.status === 404) break;                 // this model doesn't exist for the key: try the next one
+        if (!RETRYABLE.has(e.status)) throw e;       // location, bad key, bad request: retrying won't help
+        if (attempt === 0) await sleep(800);
+      }
+    }
+  }
+  throw last;
+}
+
+async function callModel(env, model, client, contents, fetchImpl) {
   const res = await fetchImpl(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
     method: "POST",
     headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY },
@@ -292,6 +319,7 @@ async function callGemini(env, client, contents, fetchImpl) {
     const text = (await res.text()).slice(0, 300);
     const err = new Error(`model API ${res.status}: ${text}`);
     err.kind = /location is not supported/i.test(text) ? "location"
+      : res.status === 503 || res.status === 500 || res.status === 504 ? "busy"
       : res.status === 429 ? "rate_limited"
       : res.status === 404 ? "model_not_found"
       : res.status === 400 && /api key/i.test(text) ? "bad_key"
@@ -308,6 +336,7 @@ async function callGemini(env, client, contents, fetchImpl) {
 const FAILURES = {
   location: "Gemini refused this request because of where the server ran (unsupported region). The owner needs to redeploy with the placement setting.",
   rate_limited: "The demo has hit Gemini's rate limit. Please try again in a minute.",
+  busy: "Gemini is overloaded right now (high demand on Google's side). Please try again in a minute.",
   model_not_found: "The configured Gemini model wasn't found. The owner needs to update MODEL.",
   bad_key: "The Gemini API key was rejected. The owner needs to check GEMINI_API_KEY.",
   model_error: "Gemini returned an error. Please try again shortly.",
@@ -363,7 +392,7 @@ export default {
       if (!env.GEMINI_API_KEY) return json({ ok: false, problem: "no_key", ...where }, 503, cors || {});
       try {
         await callGemini(env, "health_check", [{ role: "user", parts: [{ text: "Reply with OK." }] }], fetch);
-        return json({ ok: true, model: env.MODEL || "gemini-3.1-flash-lite", ...where }, 200, cors || {});
+        return json({ ok: true, models: modelChain(env), ...where }, 200, cors || {});
       } catch (e) {
         // 200 so any browser or fetch tool can read the diagnosis
         return json({ ok: false, problem: e.kind || "error", status: e.status || null, detail: e.detail || String(e.message || e).slice(0, 240), ...where }, 200, cors || {});

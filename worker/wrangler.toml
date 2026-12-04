@@ -11,6 +11,8 @@ region = "gcp:us-east4"
 [vars]
 # Any Gemini model with function calling. A Flash-Lite model keeps the demo cheap.
 MODEL = "gemini-3.1-flash-lite"
+# Tried in order when the main model is busy (503) or unavailable.
+FALLBACK_MODELS = "gemini-3.5-flash"
 # Pages allowed to call this worker (comma-separated).
 ALLOWED_ORIGINS = "https://yang00333.github.io,http://localhost:8000"
 

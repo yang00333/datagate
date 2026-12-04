@@ -92,4 +92,23 @@ const req = (body, origin = "https://yang00333.github.io") => new Request("https
   globalThis.fetch = realFetch;
 }
 
+// 6. A busy model is retried, then the next model in the chain is used.
+{
+  const realFetch = globalThis.fetch;
+  const seen = [];
+  globalThis.fetch = async (url) => {
+    seen.push(url.match(/models\/([^:]+):/)[1]);
+    if (url.includes("flash-lite")) return new Response('{"error":{"message":"This model is currently experiencing high demand."}}', { status: 503 });
+    return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: "fallback answer" }] } }] }));
+  };
+  const out = await runAgent(env, "test_ops", [{ role: "user", text: "hi" }]);
+  assert.equal(out.answer, "fallback answer");
+  assert.deepEqual(seen, ["gemini-3.1-flash-lite", "gemini-3.1-flash-lite", "gemini-3.5-flash"]);
+  // all busy -> clear "busy" error
+  globalThis.fetch = async () => new Response('{"error":{"message":"high demand"}}', { status: 503 });
+  const res = await worker.fetch(req({ client: "pond_ops", messages: [{ role: "user", text: "hi" }] }), env);
+  assert.equal((await res.json()).problem, "busy");
+  globalThis.fetch = realFetch;
+}
+
 console.log("worker tests passed");
