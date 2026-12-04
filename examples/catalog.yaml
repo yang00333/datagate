@@ -1,0 +1,43 @@
+# datagate catalog: what data exists, and who can see what.
+# Paths are relative to this file.
+
+backend:
+  type: sqlite            # or: duckdb  (pip install 'datagate[duckdb]')
+  path: demo.sqlite       # run `python examples/make_demo_data.py` to create it
+
+datasets:
+  crop_yields:
+    description: Monthly crop yield per farm and region, in tonnes per hectare.
+    freshness: monthly
+    table: crop_yields
+    columns:
+      month:        { type: date,  description: First day of the month measured }
+      region:       { type: text,  description: Province-level region }
+      farm_id:      { type: text,  description: Internal farm identifier }
+      crop:         { type: text,  description: Crop name, e.g. rice, wheat }
+      yield_t_ha:   { type: float, description: Yield in tonnes per hectare }
+
+  weather_daily:
+    description: Daily weather by region.
+    freshness: daily
+    table: weather_daily
+    columns:
+      day:          { type: date,  description: Calendar day }
+      region:       { type: text,  description: Province-level region }
+      rain_mm:      { type: float, description: Total rainfall in millimetres }
+      temp_max_c:   { type: float, description: Daily max temperature in Celsius }
+
+clients:
+  # DEMO ONLY. Plain-text keys: demo_acme_key, demo_greenfield_key.
+  # For real clients run `datagate new-key` and paste only the hash here.
+  acme_foods:
+    api_key_sha256: 73e5d89be0d481e039cc9ccd1429958be39c7ad1f10520ab33a8da6e96aee7cc
+    datasets:
+      crop_yields:
+        columns: [month, region, crop, yield_t_ha]   # no farm_id: Acme sees regions, not farms
+      weather_daily: {}                              # {} or columns: all = every column
+
+  greenfield_research:
+    api_key_sha256: 5f9d34e9900253dc0f24f3cdc83db26f8cf4e759c18b9cbb59e395004a6de817
+    datasets:
+      weather_daily: {}

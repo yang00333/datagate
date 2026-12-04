@@ -1,0 +1,26 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "datagate"
+version = "0.1.0"
+description = "Deliver datasets to AI agents over MCP, with per-client access control."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Yang Chen" }]
+dependencies = [
+    "mcp>=2",
+    "pyyaml>=6",
+]
+
+[project.optional-dependencies]
+duckdb = ["duckdb>=1.0"]
+dev = ["pytest>=8", "duckdb>=1.0"]
+
+[project.scripts]
+datagate = "datagate.cli:main"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
