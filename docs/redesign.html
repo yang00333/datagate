@@ -70,16 +70,17 @@
   .col { position: relative; border-radius: 7px; padding: .55rem .7rem; font: .82rem/1.3 var(--mono); min-height: 3.1rem;
     border: 1.5px solid var(--amber); background: var(--amber-wash); color: var(--ink); overflow: hidden; overflow-wrap: anywhere; }
   .col small { display: block; font-family: var(--text); font-size: .74rem; color: var(--graphite); margin-top: .15rem; }
-  .col::after { content: ""; position: absolute; inset: 0; background: var(--ink); transform: scaleX(0); transform-origin: left;
-    transition: transform .45s cubic-bezier(.7,0,.2,1); }
-  .col.blocked { border-color: var(--ink); }
-  .col.blocked::after { transform: scaleX(1); }
-  .col.blocked:nth-child(2n)::after { transition-delay: .05s; }
-  .col.blocked:nth-child(3n)::after { transition-delay: .1s; }
+  .col { transition: background-color .35s, border-color .35s, color .35s; }
+  .col .name { transition: color .35s; }
+  .col.blocked { border: 1.5px dashed var(--graphite); color: var(--graphite);
+    background: repeating-linear-gradient(-45deg, transparent 0 7px, color-mix(in srgb, var(--graphite) 14%, transparent) 7px 8px), var(--sheet); }
+  .col.blocked .name { text-decoration: line-through; text-decoration-thickness: 1.5px; }
+  .col.blocked small { color: var(--graphite); }
   .legend { display: flex; flex-wrap: wrap; gap: 1.2rem; margin-top: .9rem; font-size: .85rem; color: var(--graphite); }
   .legend i { display: inline-block; width: .9em; height: .9em; border-radius: 3px; vertical-align: -.1em; margin-right: .4em; }
   .legend .g { background: var(--amber-wash); border: 1.5px solid var(--amber); }
-  .legend .b { background: var(--ink); }
+  .legend .b { border: 1.5px dashed var(--graphite);
+    background: repeating-linear-gradient(-45deg, transparent 0 3px, color-mix(in srgb, var(--graphite) 30%, transparent) 3px 4px); }
 
   .hero-cta { margin-top: 1.4rem; display: flex; flex-wrap: wrap; gap: .7rem; }
   .btn { display: inline-block; font: 600 1rem var(--text); text-decoration: none; padding: .75rem 1.2rem; border-radius: 10px;
@@ -180,7 +181,7 @@
       </div>
       <div class="clients" role="group" aria-label="Choose a client" id="clients"></div>
       <div class="strip" id="strip" aria-live="polite"></div>
-      <div class="legend"><span><i class="g"></i>delivered to this client's agent</span><span><i class="b"></i>withheld by datagate</span></div>
+      <div class="legend"><span><i class="g"></i>delivered to this client's agent</span><span><i class="b"></i>withheld by datagate (shown here so you can see what's hidden)</span></div>
     </div>
     <div class="hero-cta">
       <a class="btn primary" href="#agent">Ask this client's agent</a>
@@ -322,13 +323,14 @@ function renderStrip(animateOnly) {
     for (const col of cols) {
       const d = el("div", "col");
       d.dataset.col = col;
-      d.append(col, el("small", null, ds.columns[col][1]));
+      d.append(el("span", "name", col.replaceAll("_", "_\u200b")), el("small", null, ""));
       strip.appendChild(d);
     }
   }
   for (const d of strip.children) {
     const blocked = !granted.includes(d.dataset.col);
     d.classList.toggle("blocked", blocked);
+    d.querySelector("small").textContent = blocked ? "Withheld: this agent never sees it" : ds.columns[d.dataset.col][1];
     d.setAttribute("aria-label", `${d.dataset.col}: ${blocked ? "withheld" : "delivered"}`);
   }
 }
