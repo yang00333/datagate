@@ -20,7 +20,7 @@ Nothing more.
 ## Quick start (5 minutes)
 
 ```bash
-git clone https://github.com/<you>/datagate && cd datagate
+git clone https://github.com/yang00333/datagate && cd datagate
 pip install -e ".[dev]"
 python examples/make_demo_data.py          # builds examples/demo.sqlite
 DATAGATE_API_KEY=demo_acme_key datagate serve --catalog examples/catalog.yaml
