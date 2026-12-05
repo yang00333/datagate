@@ -1,0 +1,437 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="datagate-agent-url" content="https://datagate-demo-agent.yannie00333.workers.dev">
+<title>datagate：每个 agent 只能看到它所属客户被授权的数据</title>
+<meta name="description" content="开源 MCP 服务器：每个客户的 AI agent 只能访问被授权的数据集和列，并附带数据可信度证据。">
+<style>
+  @font-face { font-family: "Archivo Black"; src: url("../fonts/ArchivoBlack-Regular.ttf") format("truetype"); font-display: swap; }
+  @font-face { font-family: "DM Sans"; src: url("../fonts/DMSans.ttf") format("truetype"); font-weight: 100 1000; font-display: swap; }
+
+  :root {
+    --paper: #fbf8f3;      /* page */
+    --sheet: #ffffff;      /* raised surfaces */
+    --ink: #1f1a14;        /* text, redaction bars */
+    --graphite: #6b6257;   /* secondary text */
+    --seam: #e7dfd2;       /* borders */
+    --amber: #c2410c;      /* the gate: actions, granted data */
+    --amber-wash: #fdeee5;
+    --refused: #9f1d35;
+    --display: "Archivo Black", "PingFang SC", "Noto Sans CJK SC", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+    --text: "DM Sans", "PingFang SC", "Noto Sans CJK SC", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --paper: #17140f; --sheet: #201b15; --ink: #efe9e1; --graphite: #a89e91; --seam: #332c23;
+      --amber: #f08a4b; --amber-wash: #3a2416; --refused: #f2899b; }
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } *, *::before, *::after { transition: none !important; animation: none !important; } }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 17px/1.6 var(--text); }
+  a { color: var(--amber); text-underline-offset: 3px; }
+  :focus-visible { outline: 3px solid var(--amber); outline-offset: 2px; border-radius: 4px; }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 0 1.25rem; }
+  .skip { position: absolute; left: -999px; }
+  .skip:focus { left: 1rem; top: 1rem; background: var(--sheet); padding: .5rem .8rem; z-index: 10; }
+
+  /* top bar */
+  .bar { display: flex; align-items: center; gap: 1.4rem; padding: 1.1rem 0; font-size: .95rem; }
+  .brand { font-family: var(--display); font-size: 1.15rem; letter-spacing: -.01em; color: var(--ink); text-decoration: none; margin-right: auto; }
+  .brand span { display: inline-block; width: .7em; height: .7em; background: var(--amber); margin-right: .35em; vertical-align: -.02em;
+    clip-path: polygon(0 0, 100% 0, 100% 100%, 62% 100%, 62% 38%, 0 38%); }
+  .bar a.nav { color: var(--graphite); text-decoration: none; }
+  .bar a.nav:hover { color: var(--ink); }
+  @media (max-width: 560px) { .bar a.nav.opt { display: none; } }
+
+  /* hero */
+  .hero { padding-top: 2.2rem; padding-bottom: 3.4rem; }
+  h1 { font-family: var(--display); font-weight: 400; font-size: clamp(2.3rem, 7vw, 4.6rem); line-height: .98;
+    letter-spacing: -.035em; margin: 0 0 1.2rem; max-width: 14ch; }
+  .lede { font-size: 1.15rem; color: var(--graphite); max-width: 54ch; margin: 0 0 2rem; }
+
+  /* the gate: one dataset, cut per client */
+  .gate { background: var(--sheet); border: 1px solid var(--seam); border-radius: 14px; padding: 1.2rem; }
+  .gate-head { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: baseline; justify-content: space-between; margin-bottom: .9rem; }
+  .gate-head p { margin: 0; color: var(--graphite); font-size: .95rem; }
+  .gate-head strong { color: var(--ink); }
+  .clients { display: flex; flex-wrap: wrap; gap: .45rem; margin-bottom: 1.1rem; }
+  .clients button { font: 500 .93rem var(--text); color: var(--ink); background: transparent; border: 1.5px solid var(--seam);
+    border-radius: 999px; padding: .45rem .9rem; cursor: pointer; }
+  .clients button:hover { border-color: var(--amber); }
+  .clients button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--paper); }
+  .clients { gap: .6rem 1.4rem; }
+  .group { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; }
+  .group .domain { font-size: .8rem; color: var(--graphite); margin-right: .15rem; }
+
+  .strip { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: .45rem; }
+  .col { position: relative; border-radius: 7px; padding: .55rem .7rem; font: .82rem/1.3 var(--mono); min-height: 3.1rem;
+    border: 1.5px solid var(--amber); background: var(--amber-wash); color: var(--ink); overflow: hidden; overflow-wrap: anywhere; }
+  .col small { display: block; font-family: var(--text); font-size: .74rem; color: var(--graphite); margin-top: .15rem; }
+  .col { transition: background-color .35s, border-color .35s, color .35s; }
+  .col .name { transition: color .35s; }
+  .col.blocked { border: 1.5px dashed var(--graphite); color: var(--graphite);
+    background: repeating-linear-gradient(-45deg, transparent 0 7px, color-mix(in srgb, var(--graphite) 14%, transparent) 7px 8px), var(--sheet); }
+  .col.blocked .name { text-decoration: line-through; text-decoration-thickness: 1.5px; }
+  .col.blocked small { color: var(--graphite); }
+  .legend { display: flex; flex-wrap: wrap; gap: 1.2rem; margin-top: .9rem; font-size: .85rem; color: var(--graphite); }
+  .legend i { display: inline-block; width: .9em; height: .9em; border-radius: 3px; vertical-align: -.1em; margin-right: .4em; }
+  .legend .g { background: var(--amber-wash); border: 1.5px solid var(--amber); }
+  .legend .b { border: 1.5px dashed var(--graphite);
+    background: repeating-linear-gradient(-45deg, transparent 0 3px, color-mix(in srgb, var(--graphite) 30%, transparent) 3px 4px); }
+
+  .hero-cta { margin-top: 1.4rem; display: flex; flex-wrap: wrap; gap: .7rem; }
+  .btn { display: inline-block; font: 600 1rem var(--text); text-decoration: none; padding: .75rem 1.2rem; border-radius: 10px;
+    border: 1.5px solid var(--ink); color: var(--ink); background: transparent; }
+  .btn.primary { background: var(--amber); border-color: var(--amber); color: #fff; }
+  @media (prefers-color-scheme: dark) { .btn.primary { color: #1a0f07; } }
+
+  /* sections */
+  section { padding-top: 3.4rem; padding-bottom: 3.4rem; border-top: 1px solid var(--seam); }
+  h2 { font-family: var(--display); font-weight: 400; font-size: clamp(1.6rem, 4vw, 2.3rem); line-height: 1.08; letter-spacing: -.025em;
+    margin: 0 0 .9rem; max-width: 22ch; }
+  .sub { color: var(--graphite); max-width: 60ch; margin: 0 0 1.8rem; }
+
+  /* agent */
+  .agent { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 1.2rem; align-items: start; }
+  @media (max-width: 860px) { .agent { grid-template-columns: minmax(0, 1fr); } }
+  .panel { background: var(--sheet); border: 1px solid var(--seam); border-radius: 14px; padding: 1.1rem; }
+  .panel h3 { font: 700 1rem var(--text); margin: 0 0 .2rem; }
+  .panel .hint { font-size: .88rem; color: var(--graphite); margin: 0 0 .9rem; }
+  .asks { display: flex; flex-direction: column; gap: .4rem; margin-bottom: 1rem; }
+  .asks button { text-align: left; font: .95rem var(--text); color: var(--ink); background: var(--paper); border: 1px solid var(--seam);
+    border-radius: 9px; padding: .55rem .75rem; cursor: pointer; }
+  .asks button:hover { border-color: var(--amber); }
+  .chat { display: grid; grid-template-columns: minmax(0, 1fr); gap: .6rem; margin-bottom: .9rem; }
+  .bubble { padding: .65rem .9rem; border-radius: 14px; max-width: 92%; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .97rem; }
+  .bubble.user { justify-self: end; background: var(--ink); color: var(--paper); border-bottom-right-radius: 4px; }
+  .bubble.agent { justify-self: start; background: var(--paper); border: 1px solid var(--seam); border-bottom-left-radius: 4px; }
+  .bubble.wait { color: var(--graphite); }
+  .bubble.err { border-color: var(--refused); color: var(--refused); }
+  .ask { display: flex; gap: .45rem; }
+  .ask input { flex: 1; min-width: 0; font: 1rem var(--text); color: var(--ink); background: var(--paper); border: 1.5px solid var(--seam);
+    border-radius: 10px; padding: .7rem .8rem; }
+  .ask input:focus { border-color: var(--amber); outline: none; }
+  .ask button { font: 600 1rem var(--text); border: 0; border-radius: 10px; padding: .7rem 1.1rem; background: var(--amber); color: #fff; cursor: pointer; }
+  @media (prefers-color-scheme: dark) { .ask button { color: #1a0f07; } }
+  .ask button:disabled { opacity: .5; cursor: wait; }
+  .note { font-size: .85rem; color: var(--graphite); margin: .6rem 0 0; }
+
+  .trace-empty { color: var(--graphite); font-size: .92rem; margin: 0; }
+  .call { border-left: 3px solid var(--amber); padding: .1rem 0 .1rem .75rem; margin: 0 0 .9rem; }
+  .call.refused { border-left-color: var(--refused); }
+  .call .sig { font: .8rem/1.4 var(--mono); overflow-wrap: anywhere; margin: 0 0 .3rem; }
+  .call .verdict { font-size: .82rem; font-weight: 600; color: var(--amber); }
+  .call.refused .verdict { color: var(--refused); }
+  .call pre { font: .74rem/1.45 var(--mono); background: var(--paper); border-radius: 8px; padding: .55rem .65rem; margin: .35rem 0 0;
+    max-height: 210px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+  /* how it works: a real sequence */
+  .flow { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; counter-reset: step; }
+  @media (max-width: 760px) { .flow { grid-template-columns: minmax(0, 1fr); } }
+  .flow li { list-style: none; padding: 0 1.4rem 0 0; position: relative; counter-increment: step; }
+  @media (max-width: 760px) { .flow li { padding: 0 0 1.6rem; } }
+  .flow li::before { content: counter(step); font-family: var(--display); font-size: 2.6rem; line-height: 1; color: var(--amber); display: block; margin-bottom: .5rem; }
+  .flow h3 { font: 700 1.05rem var(--text); margin: 0 0 .3rem; }
+  .flow p { margin: 0; color: var(--graphite); font-size: .97rem; }
+  .flow ol { margin: 0; padding: 0; }
+
+  /* tools */
+  .tools { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1.4rem 2.4rem; margin: 0; }
+  @media (max-width: 760px) { .tools { grid-template-columns: minmax(0, 1fr); } }
+  .tools dt { font: 600 .92rem var(--mono); margin-bottom: .25rem; }
+  .tools dd { margin: 0; color: var(--graphite); }
+
+  pre.code { font: .85rem/1.55 var(--mono); background: var(--ink); color: var(--paper); border-radius: 12px; padding: 1.1rem 1.2rem; overflow-x: auto; margin: 0 0 1.2rem; }
+  .run p { max-width: 62ch; }
+
+  details.raw { margin-top: 1rem; }
+  details.raw summary { cursor: pointer; font-weight: 600; font-size: .95rem; }
+  .rawbtns { display: flex; flex-wrap: wrap; gap: .4rem; margin: .8rem 0; }
+  .rawbtns button { font: .8rem var(--mono); color: var(--ink); background: var(--sheet); border: 1px solid var(--seam); border-radius: 8px; padding: .45rem .65rem; cursor: pointer; }
+  .rawbtns button:hover { border-color: var(--amber); }
+
+  footer { border-top: 1px solid var(--seam); padding: 2.4rem 0 3rem; color: var(--graphite); font-size: .95rem; }
+  footer p { max-width: 62ch; margin: 0 0 .8rem; }
+  h1, h2 { font-family: "PingFang SC", "Noto Sans CJK SC", "Noto Sans SC", "Microsoft YaHei", sans-serif; font-weight: 800; }
+  h1 { letter-spacing: -.01em; line-height: 1.12; }
+</style>
+</head>
+<body>
+<a class="skip" href="#main">跳到正文</a>
+<div class="wrap">
+  <header class="bar">
+    <a class="brand" href="#"><span aria-hidden="true"></span>datagate</a>
+    <a class="nav opt" href="#agent">试用 agent</a>
+    <a class="nav opt" href="#how">工作原理</a>
+    <a class="nav" href="https://github.com/yang00333/datagate">GitHub</a>
+    <a class="nav" href="../" lang="en" hreflang="en">EN</a>
+  </header>
+</div>
+
+<main id="main">
+  <div class="wrap hero">
+    <h1>每个 agent，只看到它该看的数据。</h1>
+    <p class="lede">datagate 是面向数据团队的开源 MCP 服务器。客户的 AI agent 可以直接读取你的数据，但只能访问该客户被授权的数据集和列，并同时拿到数据新鲜度和质量的证据。</p>
+
+    <div class="gate" aria-labelledby="gate-title">
+      <div class="gate-head">
+        <p id="gate-title">同一个数据集 <strong id="ds-name">pond_conditions</strong>，在不同客户的 agent 眼中</p>
+        <p id="ds-count"></p>
+      </div>
+      <div class="clients" role="group" aria-label="选择客户" id="clients"></div>
+      <div class="strip" id="strip" aria-live="polite"></div>
+      <div class="legend"><span><i class="g"></i>交付给该客户的 agent</span><span><i class="b"></i>被 datagate 屏蔽（此处显示出来，方便你看到哪些被隐藏）</span></div>
+    </div>
+    <div class="hero-cta">
+      <a class="btn primary" href="#agent">向该客户的 agent 提问</a>
+      <a class="btn" href="https://github.com/yang00333/datagate">查看代码</a>
+    </div>
+  </div>
+
+  <section id="agent">
+    <div class="wrap">
+      <h2>和接入 datagate 的 agent 对话</h2>
+      <p class="sub" id="agent-sub"></p>
+      <div class="agent">
+        <div class="panel">
+          <h3 id="chat-title">提个问题</h3>
+          <p class="hint">真实模型、真实工具、真实管道产出的数据。试着问一些这个客户无权查看的内容。</p>
+          <div class="asks" id="asks"></div>
+          <div class="chat" id="chat" aria-live="polite"></div>
+          <form class="ask" id="ask-form">
+            <label class="skip" for="ask">你的问题</label>
+            <input id="ask" maxlength="600" autocomplete="off" placeholder="就该客户的数据提问">
+            <button type="submit" id="ask-btn">提问</button>
+          </form>
+          <p class="note" id="agent-note"></p>
+        </div>
+        <div class="panel" aria-live="polite">
+          <h3>datagate 做了什么</h3>
+          <p class="hint">agent 为上一个回答调用的每个工具，以及 datagate 返回的结果。</p>
+          <div id="trace"><p class="trace-empty">提问后，这里会显示 agent 的工具调用。</p></div>
+          <details class="raw">
+            <summary>自己调用这些工具</summary>
+            <div class="rawbtns" id="rawbtns"></div>
+            <div id="rawout"></div>
+          </details>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="how">
+    <div class="wrap">
+      <h2>从数据管道到 agent，中间隔着一道门</h2>
+      <p class="sub">把 agent 连到数据库很容易。难的是确保供应商的 agent 读不到你内部的产能数据，并让每个 agent 都知道数据上次校验是什么时候。datagate 负责的就是这部分。</p>
+      <ol class="flow">
+        <li><h3>准备</h3><p>数据管道清洗、校验数据并生成运行报告。演示使用<a href="https://yang00333.github.io/data-to-ai-foundations">Data-to-AI Foundations</a> 为一家养鱼场和一个半导体测试车间跑出的结果。</p></li>
+        <li><h3>授权</h3><p>一个 YAML 目录文件列出所有数据集、每列的含义，以及每个客户可以看到哪些列。每个客户拿到自己的密钥。</p></li>
+        <li><h3>服务</h3><p>任何 MCP agent（Claude、ChatGPT、Gemini、通义千问、DeepSeek 或自建 agent）都可以用该密钥接入。datagate 检查每个请求，并自己生成每一条查询。</p></li>
+      </ol>
+    </div>
+  </section>
+
+  <section id="tools">
+    <div class="wrap">
+      <h2>四个工具，仅此而已</h2>
+      <p class="sub">agent 从不发送 SQL。它们只能从这四个工具中选择，datagate 会按客户的授权逐列检查。</p>
+      <dl class="tools">
+        <div><dt>list_datasets()</dt><dd>该客户可以使用的数据集，以及各自的更新频率。</dd></div>
+        <div><dt>describe_dataset(dataset)</dt><dd>该客户可见的列及其含义、行数和示例行。被屏蔽的列不会被提及。</dd></div>
+        <div><dt>get_data_quality(dataset)</dt><dd>数据何时校验、哪些检查通过、哪些行被拦下以及原因。</dd></div>
+        <div><dt>query(dataset, where, group_by, aggregate)</dt><dd>只能对已授权的列做筛选和汇总，最多返回 100 行。</dd></div>
+      </dl>
+    </div>
+  </section>
+
+  <section id="run" class="run">
+    <div class="wrap">
+      <h2>在你自己的数据上运行</h2>
+      <p class="sub">需要 Python 3.10+，支持 SQLite 或 DuckDB。演示用的目录文件和数据都在代码库里。</p>
+<pre class="code"><code>git clone https://github.com/yang00333/datagate && cd datagate
+pip install -e ".[dev]"
+python examples/make_demo_data.py
+DATAGATE_API_KEY=demo_test_ops_key datagate serve --catalog examples/catalog.yaml</code></pre>
+      <p>用同样的命令把它添加为 MCP 服务器。在国内可以用 Cherry Studio 搭配通义千问或 DeepSeek，然后问：“测试产能计划可信吗？哪些天测试机时不够？”</p>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>作者 <strong>陈扬</strong>，曾作为 founding engineer 搭建数据交付平台，服务 30PB 以上、36,000 个数据集，覆盖数百名分析师和客户。datagate 把同样的思路（一个目录、按客户授权）带给 AI agent。</p>
+    <p><a href="https://github.com/yang00333/datagate">GitHub</a> &nbsp; <a href="https://yang00333.github.io/data-to-ai-foundations">Data-to-AI Foundations</a> &nbsp; MIT 开源许可</p>
+  </div>
+</footer>
+
+<script type="module">
+import { Gate } from "../gate.js";
+
+const AGENT_URL = document.querySelector('meta[name="datagate-agent-url"]')?.content || "";
+const demo = await (await fetch("../demo-data.json")).json();
+
+const CLIENTS = {
+  pond_ops:           { label: "养殖场团队",   domain: "养鱼场",       dataset: "pond_conditions",
+    who: "养鱼场自己的运营团队",
+    ask: ["这些鱼塘数据可信吗？", "溶解氧什么时候最低？最低是多少？", "总共投喂了多少饲料？"] },
+  feed_partner:       { label: "饲料供应商",   domain: "养鱼场",       dataset: "pond_conditions",
+    who: "外部的饲料供应商",
+    ask: ["总共投喂了多少饲料？", "最高水温是多少？", "溶解氧水平怎么样？"] },
+  test_ops:           { label: "测试团队",     domain: "芯片测试车间", dataset: "test_capacity_plan",
+    who: "晶圆厂的测试运营团队",
+    ask: ["测试计划数据可信吗？", "PA-100 哪些天测试机时不够？", "哪个产品的物料覆盖率最差？"] },
+  materials_supplier: { label: "物料供应商",   domain: "芯片测试车间", dataset: "test_capacity_plan",
+    who: "外部的物料供应商",
+    ask: ["哪些产品有缺料风险？", "PB-220 总共需要多少物料？", "可用的测试机时有多少？"] },
+};
+const COLS = {
+  ts: "时间", pond_id: "鱼塘编号", do_mg_l: "平均溶解氧（mg/L）", do_min_mg_l: "区间内最低溶解氧（mg/L）",
+  ph: "水体 pH", water_temp_c: "水温（°C）", air_temp_c: "气温（°C）", rain_mm: "区间降雨量（mm）",
+  feed_kg: "区间投喂量（kg）", low_oxygen: "溶解氧低于安全线时为 true",
+  product_id: "产品编号", units_on_hand: "库存物料数量", planned_lots: "当天计划测试批次", tester_hours: "可用测试机时",
+  test_hours_per_lot: "每批所需测试机时", units_per_lot: "每批消耗物料数", tester_hours_needed: "所需测试机时",
+  capacity_gap_hours: "富余机时（负数表示不足）", material_needed_units: "所需物料数量", material_cover_ratio: "库存/需求（低于 1 表示缺料）",
+};
+const PROBLEMS = {
+  busy: "Gemini 当前负载过高（Google 端），请一分钟后再试。",
+  rate_limited: "演示已达到 Gemini 的调用频率上限，请一分钟后再试。",
+  location: "Gemini 因服务器所在地区拒绝了请求。",
+  model_not_found: "配置的 Gemini 模型不存在。",
+  bad_key: "Gemini API 密钥无效。",
+  model_error: "Gemini 返回了错误，请稍后再试。",
+};
+let client = "pond_ops";
+let history = [];
+let busy = false;
+
+const $ = id => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const keyOf = name => `demo_${name}_key`;
+
+function renderClients() {
+  const box = $("clients"); box.innerHTML = "";
+  const groups = {};
+  for (const [name, c] of Object.entries(CLIENTS)) {
+    if (!groups[c.domain]) { groups[c.domain] = el("div", "group"); groups[c.domain].appendChild(el("span", "domain", c.domain)); box.appendChild(groups[c.domain]); }
+    const b = el("button", null, c.label);
+    b.setAttribute("aria-pressed", String(name === client));
+    b.onclick = () => { if (busy || name === client) return; const same = CLIENTS[name].dataset === CLIENTS[client].dataset; client = name; history = []; render(same); };
+    groups[c.domain].appendChild(b);
+  }
+}
+
+function renderStrip(animateOnly) {
+  const c = CLIENTS[client], ds = demo.datasets[c.dataset];
+  const granted = demo.clients[keyOf(client)].grants[c.dataset];
+  const cols = Object.keys(ds.columns);
+  $("ds-name").textContent = c.dataset;
+  $("ds-count").textContent = `共 ${cols.length} 列，交付 ${granted.length} 列`;
+  const strip = $("strip");
+  if (!animateOnly || strip.children.length !== cols.length) {
+    strip.innerHTML = "";
+    for (const col of cols) {
+      const d = el("div", "col");
+      d.dataset.col = col;
+      d.append(el("span", "name", col.replaceAll("_", "_\u200b")), el("small", null, ""));
+      strip.appendChild(d);
+    }
+  }
+  for (const d of strip.children) {
+    const blocked = !granted.includes(d.dataset.col);
+    d.classList.toggle("blocked", blocked);
+    d.querySelector("small").textContent = blocked ? "已屏蔽：该 agent 永远看不到" : (COLS[d.dataset.col] || ds.columns[d.dataset.col][1]);
+    d.setAttribute("aria-label", `${d.dataset.col}：${blocked ? "已屏蔽" : "已交付"}`);
+  }
+}
+
+function renderAgent() {
+  const c = CLIENTS[client];
+  $("agent-sub").textContent = `这个 agent 为${c.who}工作。它只能用该客户的密钥，通过 datagate 的四个工具访问数据。用中文提问，它会用中文回答。`;
+  $("chat-title").textContent = `以${c.label}的身份提问`;
+  const asks = $("asks"); asks.innerHTML = "";
+  for (const q of c.ask) { const b = el("button", null, q); b.onclick = () => ask(q); asks.appendChild(b); }
+  $("chat").innerHTML = "";
+  $("trace").innerHTML = '<p class="trace-empty">提问后，这里会显示 agent 的工具调用。</p>';
+  renderRaw();
+}
+
+function render(sameDataset) { renderClients(); renderStrip(sameDataset); renderAgent(); }
+
+function showTrace(trace) {
+  const box = $("trace"); box.innerHTML = "";
+  if (!trace?.length) { box.appendChild(el("p", "trace-empty", "agent 没有调用工具就直接回答了。")); return; }
+  for (const t of trace) {
+    const div = el("div", "call" + (t.error ? " refused" : ""));
+    div.appendChild(el("p", "sig", `${t.tool}(${JSON.stringify(t.args)})`));
+    div.appendChild(el("span", "verdict", t.error ? "被 datagate 拒绝" : "已返回"));
+    div.appendChild(el("pre", null, t.error ? t.error : JSON.stringify(t.result, null, 2)));
+    box.appendChild(div);
+  }
+}
+
+async function ask(text) {
+  text = text.trim();
+  if (!text || busy) return;
+  if (!AGENT_URL) { $("agent-note").textContent = "在线 agent 尚未连接，请使用下方的“自己调用这些工具”。"; return; }
+  busy = true; $("ask-btn").disabled = true; $("ask").value = "";
+  const chat = $("chat");
+  chat.appendChild(el("div", "bubble user", text));
+  const wait = el("div", "bubble agent wait", "正在调用 datagate……");
+  chat.appendChild(wait);
+  history.push({ role: "user", text });
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 90000);
+    let res;
+    try {
+      res = await fetch(AGENT_URL.replace(/\/$/, "") + "/chat", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ client, messages: history.slice(-12) }), signal: ctrl.signal,
+      });
+    } catch (netErr) {
+      throw new Error(netErr.name === "AbortError"
+        ? "90 秒内没有收到 agent 服务器的回复。部分网络（例如中国大陆）可能无法访问该服务器，你仍然可以使用下方的“自己调用这些工具”。"
+        : "无法连接 agent 服务器。部分网络（例如中国大陆）可能无法访问该服务器，你仍然可以使用下方的“自己调用这些工具”。");
+    } finally { clearTimeout(timer); }
+    const data = await res.json();
+    wait.remove();
+    if (!res.ok) throw new Error((PROBLEMS[data.problem] || data.error || "agent 暂时无法回答，请稍后再试。") + (data.detail ? `\n\n详情：${data.status || ""} ${data.detail}` : ""));
+    const bubble = el("div", "bubble agent", data.answer);
+    if (data.meta?.model) bubble.title = `${data.meta.model} · ${data.meta.steps} 步`;
+    chat.appendChild(bubble);
+    history.push({ role: "assistant", text: data.answer });
+    showTrace(data.trace);
+  } catch (e) {
+    wait.remove(); history.pop();
+    chat.appendChild(el("div", "bubble agent err", e.message || "无法连接 agent，请稍后再试。"));
+  } finally { busy = false; $("ask-btn").disabled = false; }
+}
+
+function renderRaw() {
+  const own = CLIENTS[client].dataset;
+  const other = own === "pond_conditions" ? "test_capacity_plan" : "pond_conditions";
+  const calls = [["list_datasets", {}], ["describe_dataset", { dataset: own, sample_rows: 2 }],
+                 ["get_data_quality", { dataset: own }], ["describe_dataset", { dataset: other, sample_rows: 2 }]];
+  const box = $("rawbtns"); box.innerHTML = ""; $("rawout").innerHTML = "";
+  for (const [tool, args] of calls) {
+    const b = el("button", null, args.dataset ? `${tool}("${args.dataset}")` : `${tool}()`);
+    b.onclick = () => {
+      const out = new Gate(demo, keyOf(client)).call(tool, args);
+      const div = el("div", "call" + (out.error ? " refused" : ""));
+      div.appendChild(el("p", "sig", `${tool}(${JSON.stringify(args)})`));
+      div.appendChild(el("span", "verdict", out.error ? "被 datagate 拒绝" : "已返回"));
+      div.appendChild(el("pre", null, out.error ? out.error : JSON.stringify(out.result, null, 2)));
+      $("rawout").replaceChildren(div);
+    };
+    box.appendChild(b);
+  }
+}
+
+$("ask-form").addEventListener("submit", e => { e.preventDefault(); ask($("ask").value); });
+render(false);
+</script>
+</body>
+</html>
