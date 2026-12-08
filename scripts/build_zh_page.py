@@ -153,7 +153,6 @@ JS = [
      '''throw new Error((PROBLEMS[data.problem] || data.error || "agent 暂时无法回答，请稍后再试。") + (data.detail ? `\\n\\n详情：${data.status || ""} ${data.detail}` : "") + (data.meta?.rid ? `\\n日志编号：${data.meta.rid}` : ""));'''),
     ('`${data.meta.model} · ${data.meta.steps} step(s)`', '`${data.meta.model} · ${data.meta.steps} 步`'),
     ('` · ${(data.meta.total_ms / 1000).toFixed(1)} s · log ${data.meta.rid}`', '` · ${(data.meta.total_ms / 1000).toFixed(1)} 秒 · 日志 ${data.meta.rid}`'),
-    ('el("a", null, "Run the agent monitor to see where it got stuck");\n    mon.href = "monitor.html";', 'el("a", null, "打开 agent 监控，看看卡在哪一步");\n    mon.href = "../monitor.html";'),
     ('e.message || "The agent couldn\'t be reached. Try again in a moment."', 'e.message || "无法连接 agent，请稍后再试。"'),
 ]
 

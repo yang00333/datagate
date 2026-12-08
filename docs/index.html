@@ -395,11 +395,7 @@ async function ask(text) {
     showTrace(data.trace);
   } catch (e) {
     wait.remove(); history.pop();
-    const err = el("div", "bubble agent err", e.message || "The agent couldn't be reached. Try again in a moment.");
-    const mon = el("a", null, "Run the agent monitor to see where it got stuck");
-    mon.href = "monitor.html";
-    err.append(document.createElement("br"), mon);
-    chat.appendChild(err);
+    chat.appendChild(el("div", "bubble agent err", e.message || "The agent couldn't be reached. Try again in a moment."));
   } finally { busy = false; $("ask-btn").disabled = false; }
 }
 

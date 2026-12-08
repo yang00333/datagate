@@ -408,11 +408,7 @@ async function ask(text) {
     showTrace(data.trace);
   } catch (e) {
     wait.remove(); history.pop();
-    const err = el("div", "bubble agent err", e.message || "无法连接 agent，请稍后再试。");
-    const mon = el("a", null, "打开 agent 监控，看看卡在哪一步");
-    mon.href = "../monitor.html";
-    err.append(document.createElement("br"), mon);
-    chat.appendChild(err);
+    chat.appendChild(el("div", "bubble agent err", e.message || "无法连接 agent，请稍后再试。"));
   } finally { busy = false; $("ask-btn").disabled = false; }
 }
 
