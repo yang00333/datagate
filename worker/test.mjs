@@ -171,3 +171,59 @@ console.log("worker tests passed");
   assert.ok(typeof out.meta.total_ms === "number" && out.meta.rid);
   console.log("monitoring tests passed");
 }
+
+// Owner dashboard: password-protected, stores one entry per request in KV.
+export function fakeKV() {
+  const m = new Map();
+  return {
+    m,
+    async put(k, v, o = {}) { m.set(k, { v, meta: o.metadata }); },
+    async get(k, type) { const e = m.get(k); return e ? (type === "json" ? JSON.parse(e.v) : e.v) : null; },
+    async list({ prefix = "", limit = 1000 } = {}) {
+      const keys = [...m.keys()].filter(k => k.startsWith(prefix)).sort().slice(0, limit).map(name => ({ name, metadata: m.get(name).meta }));
+      return { keys, list_complete: true };
+    },
+  };
+}
+{
+  const LOGS = fakeKV();
+  const waits = [];
+  const ctx = { waitUntil: p => waits.push(p) };
+  const ok = async () => new Response(JSON.stringify({ candidates: [{ content: { role: "model", parts: [{ text: "Fine." }] }, finishReason: "STOP" }] }));
+  const env = { GEMINI_API_KEY: "k", MODEL: "m1", FALLBACK_MODELS: "", ADMIN_TOKEN: "s3cret-pass", LOGS };
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = ok;
+  try {
+    for (const text of ["first question", "second question"]) {
+      const res = await worker.fetch(new Request("https://w/chat", { method: "POST",
+        headers: { Origin: "https://yang00333.github.io", "content-type": "application/json" },
+        body: JSON.stringify({ client: "test_ops", messages: [{ role: "user", text }] }) }), env, ctx);
+      assert.equal(res.status, 200);
+      await new Promise(r => setTimeout(r, 2));
+    }
+  } finally { globalThis.fetch = realFetch; }
+  await Promise.all(waits);
+  assert.equal(LOGS.m.size, 2);
+
+  // The page itself loads for anyone; the data needs the password.
+  const page = await worker.fetch(new Request("https://w/admin"), env, ctx);
+  assert.equal(page.status, 200);
+  assert.match(await page.text(), /datagate backend/);
+  for (const auth of [undefined, "Bearer wrong", "Bearer s3cret-pas"]) {
+    const r = await worker.fetch(new Request("https://w/admin/api/logs", { headers: auth ? { Authorization: auth } : {} }), env, ctx);
+    assert.equal(r.status, 401);
+  }
+  const H = { headers: { Authorization: "Bearer s3cret-pass" } };
+  const list = await (await worker.fetch(new Request("https://w/admin/api/logs", H), env, ctx)).json();
+  assert.equal(list.items.length, 2);
+  assert.equal(list.items[0].q, "second question");            // newest first
+  assert.ok(list.items.every(i => i.ok && i.path === "chat" && i.n === 1));
+  const one = await (await worker.fetch(new Request("https://w/admin/api/log?key=" + encodeURIComponent(list.items[0].key), H), env, ctx)).json();
+  assert.equal(one.answer, "Fine.");
+  assert.equal(one.calls.length, 1);
+
+  // No password configured: the API refuses everything.
+  const r = await worker.fetch(new Request("https://w/admin/api/logs", H), { ...env, ADMIN_TOKEN: undefined }, ctx);
+  assert.equal(r.status, 503);
+  console.log("admin tests passed");
+}

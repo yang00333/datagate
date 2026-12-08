@@ -62,3 +62,28 @@ python scripts/build_site_data.py   # docs/demo-data.json
 python scripts/bundle_worker.py     # worker/dist/datagate-demo-agent.js
 node worker/test.mjs                # offline tests with a fake model
 ```
+
+
+## Owner dashboard (`/admin`)
+
+A private page on the Worker itself, for you only: every question and health check from the last
+14 days, with failure rate, answer times, where visitors came from, and each Gemini call on a
+timeline (model, status, seconds, tools asked for, error text).
+
+One-time setup, in this folder:
+
+1. `npx wrangler secret put ADMIN_TOKEN` and type a password you'll remember.
+2. `npx wrangler kv namespace create LOGS`. It prints an `id`. In `wrangler.toml`, paste it into the
+   `[[kv_namespaces]]` block and remove the `#` signs on those three lines.
+3. `npx wrangler deploy`
+
+Open `https://<your worker>.workers.dev/admin` and enter the password. History starts from the
+first request after the deploy. It stores each visitor's question (first 300 characters) so you can
+see what failed; nothing else about the visitor except country.
+
+The page loads for anyone who finds the URL, but shows nothing without the password, and the data
+endpoints refuse every request without it. Free-tier storage allows 1,000 writes a day, far more
+than the demo's rate limit lets through.
+
+Live view without the dashboard: `npx wrangler tail --format pretty` prints one JSON line per Gemini
+call and per request while you watch.

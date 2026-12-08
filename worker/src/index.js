@@ -6,6 +6,7 @@
 
 import { Gate, TOOLS } from "../../docs/gate.js";
 import demo from "../../docs/demo-data.json" with { type: "json" };
+import { ADMIN_HTML } from "./admin.js";
 
 const MAX_MESSAGES = 12;     // conversation turns kept
 const MAX_CHARS = 600;       // per visitor message
@@ -19,6 +20,53 @@ const RUN_DEADLINE_MS = 70000;  // a whole question gives up here, before the pa
 function newRun(extra = {}) {
   return { rid: crypto.randomUUID().slice(0, 8), started: Date.now(), calls: [], ...extra };
 }
+// Owner dashboard history: one KV entry per finished request, newest first, kept 14 days.
+// Needs the LOGS KV binding (see wrangler.toml); without it nothing is stored.
+const KEEP_SECONDS = 14 * 24 * 3600;
+function saveRun(env, ctx, run, done) {
+  if (!env.LOGS || !ctx?.waitUntil) return;
+  const now = Date.now();
+  const key = `log:${String(9e15 - now).padStart(16, "0")}:${run.rid}`;
+  const meta = { t: now, rid: run.rid, path: done.path, ok: done.ok, problem: done.problem || null, client: done.client || null,
+    ms: now - run.started, n: run.calls.length, colo: done.colo || null, country: done.country || null,
+    model: run.calls.filter(c => c.ok).at(-1)?.model || run.calls.at(-1)?.model || null,
+    q: run.question ? run.question.slice(0, 90) : null };
+  const value = { ...meta, question: run.question || null, answer: done.answer ? String(done.answer).slice(0, 400) : null,
+    detail: done.detail || null, steps: done.steps ?? null, tools: done.tools || null, calls: run.calls };
+  ctx.waitUntil(env.LOGS.put(key, JSON.stringify(value), { metadata: meta, expirationTtl: KEEP_SECONDS }).catch(e => console.error("log save failed", e)));
+}
+
+function authorized(request, env) {
+  const got = (request.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
+  const want = env.ADMIN_TOKEN || "";
+  if (!want || got.length !== want.length) return false;
+  let diff = 0;
+  for (let i = 0; i < want.length; i++) diff |= got.charCodeAt(i) ^ want.charCodeAt(i);
+  return diff === 0;
+}
+
+async function admin(request, env, url) {
+  const noStore = { "cache-control": "no-store", "x-robots-tag": "noindex" };
+  if (url.pathname === "/admin" || url.pathname === "/admin/")
+    return new Response(ADMIN_HTML, { headers: { ...noStore, "content-type": "text/html; charset=utf-8" } });
+  if (!env.ADMIN_TOKEN) return json({ error: "Set a password first: npx wrangler secret put ADMIN_TOKEN" }, 503, noStore);
+  if (!authorized(request, env)) return json({ error: "Wrong password." }, 401, noStore);
+  if (url.pathname === "/admin/api/status")
+    return json({ logs: !!env.LOGS, key: !!env.GEMINI_API_KEY, models: modelChain(env), keep_days: KEEP_SECONDS / 86400 }, 200, noStore);
+  if (!env.LOGS) return json({ error: "History is off: the LOGS storage isn't connected yet (see worker/README.md)." }, 503, noStore);
+  if (url.pathname === "/admin/api/logs") {
+    const list = await env.LOGS.list({ prefix: "log:", limit: 500, cursor: url.searchParams.get("cursor") || undefined });
+    return json({ items: list.keys.map(k => ({ key: k.name, ...k.metadata })), cursor: list.list_complete ? null : list.cursor }, 200, noStore);
+  }
+  if (url.pathname === "/admin/api/log") {
+    const key = url.searchParams.get("key") || "";
+    if (!key.startsWith("log:")) return json({ error: "Bad key." }, 400, noStore);
+    const v = await env.LOGS.get(key, "json");
+    return v ? json(v, 200, noStore) : json({ error: "Not found (entries expire after 14 days)." }, 404, noStore);
+  }
+  return json({ error: "Not found." }, 404, noStore);
+}
+
 function logEvent(run, evt) {
   const line = { evt: evt.evt, rid: run.rid, t_ms: Date.now() - run.started, ...evt };
   if (evt.evt === "gemini_call") run.calls.push(line);
@@ -229,9 +277,10 @@ export async function runAgent(env, client, messages, fetchImpl = fetch, run = n
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const cors = corsHeaders(request, env);
     const url = new URL(request.url);
+    if (url.pathname === "/admin" || url.pathname.startsWith("/admin/")) return admin(request, env, url);
     if (request.method === "OPTIONS") return new Response(null, { status: cors ? 204 : 403, headers: cors || {} });
     if (url.pathname === "/health") {
       const where = { colo: request.cf?.colo || null, country: request.cf?.country || null };
@@ -241,13 +290,15 @@ export default {
           const { success } = await env.LIMITER.limit({ key: "health-agent" });
           if (!success) return json({ ok: false, problem: "rate_limited_check", ...where }, 200, cors || {});
         }
-        const run = newRun({ kind: "health_agent" });
+        const run = newRun({ kind: "health_agent", question: "Which days was PA-100 short of tester hours?" });
         try {
           const out = await runAgent(env, "test_ops", [{ role: "user", text: "Which days was PA-100 short of tester hours?" }], fetch, run);
           logEvent(run, { evt: "request_done", path: "health_agent", ok: true, ...where });
+          saveRun(env, ctx, run, { path: "health_agent", ok: true, client: "test_ops", answer: out.answer, steps: out.meta.steps, tools: out.trace.map(t => t.tool), ...where });
           return json({ ok: true, answer: out.answer, tools: out.trace.map(t => t.tool + (t.error ? " (refused)" : "")), meta: out.meta, ...where }, 200, cors || {});
         } catch (e) {
           logEvent(run, { evt: "request_done", path: "health_agent", ok: false, problem: e.kind || "error", ...where });
+          saveRun(env, ctx, run, { path: "health_agent", ok: false, client: "test_ops", problem: e.kind || "error", detail: e.detail || null, ...where });
           return json({ ok: false, problem: e.kind || "error", status: e.status || null, detail: e.detail || String(e.message || e).slice(0, 240), rid: run.rid, total_ms: Date.now() - run.started, calls: run.calls, ...where }, 200, cors || {});
         }
       }
@@ -257,9 +308,11 @@ export default {
       const run = newRun({ kind: "health_model" });
       try {
         await callGemini(env, "health_check", [{ role: "user", parts: [{ text: "Reply with OK." }] }], fetch, { run });
+        saveRun(env, ctx, run, { path: "health_model", ok: true, ...where });
         return json({ ok: true, models: modelChain(env), total_ms: Date.now() - run.started, calls: run.calls, ...where }, 200, cors || {});
       } catch (e) {
         // 200 so any browser or fetch tool can read the diagnosis
+        saveRun(env, ctx, run, { path: "health_model", ok: false, problem: e.kind || "error", detail: e.detail || null, ...where });
         return json({ ok: false, problem: e.kind || "error", status: e.status || null, detail: e.detail || String(e.message || e).slice(0, 240), total_ms: Date.now() - run.started, calls: run.calls, ...where }, 200, cors || {});
       }
     }
@@ -279,13 +332,16 @@ export default {
     if (problem) return json({ error: problem }, 400, cors);
 
     const where = { colo: request.cf?.colo || null, country: request.cf?.country || null };
-    const run = newRun();
+    const run = newRun({ question: body.messages[body.messages.length - 1].text.slice(0, 300) });
     try {
       const out = await runAgent(env, body.client, body.messages, fetch, run);
       logEvent(run, { evt: "request_done", path: "chat", ok: true, client: body.client, steps: out.meta.steps, tools: out.trace.length, ...where });
+      saveRun(env, ctx, run, { path: "chat", ok: true, client: body.client, answer: out.answer, steps: out.meta.steps,
+        tools: out.trace.map(t => t.tool + (t.error ? " (refused)" : "")), ...where });
       return json(out, 200, cors);
     } catch (e) {
       logEvent(run, { evt: "request_done", path: "chat", ok: false, client: body.client, problem: e.kind || "error", status: e.status || null, ...where });
+      saveRun(env, ctx, run, { path: "chat", ok: false, client: body.client, problem: e.kind || "error", detail: e.detail || null, ...where });
       return json({ error: FAILURES[e.kind] || "The demo agent is busy right now. Please try again shortly.", problem: e.kind || "error", status: e.status || null, detail: e.detail || null,
         meta: { rid: run.rid, total_ms: Date.now() - run.started, calls: run.calls } }, 502, cors);
     }

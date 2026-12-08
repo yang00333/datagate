@@ -1,0 +1,303 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>datagate backend</title>
+<style>
+  :root {
+    --paper: #fbf8f3; --sheet: #ffffff; --ink: #1f1a14; --graphite: #6b6257; --seam: #e7dfd2;
+    --amber: #c2410c; --amber-wash: #fdeee5; --bad: #9f1d35; --bad-wash: #fbe9ec; --good: #2f6b3a;
+    --text: system-ui, -apple-system, "Segoe UI", "PingFang SC", sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --paper: #17140f; --sheet: #201b15; --ink: #efe9e1; --graphite: #a89e91; --seam: #332c23;
+      --amber: #f08a4b; --amber-wash: #3a2416; --bad: #f2899b; --bad-wash: #3a1b21; --good: #8fd19a; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 15px/1.5 var(--text); }
+  :focus-visible { outline: 3px solid var(--amber); outline-offset: 2px; }
+  main { max-width: 1100px; margin: 0 auto; padding: 1.4rem 1rem 4rem; }
+  header { display: flex; align-items: center; gap: .8rem; flex-wrap: wrap; margin-bottom: 1rem; }
+  h1 { font-size: 1.4rem; margin: 0 auto 0 0; letter-spacing: -.01em; }
+  h1 span { display: inline-block; width: .65em; height: .65em; background: var(--amber); margin-right: .4em; transform: rotate(45deg); }
+  button, select, input { font: inherit; }
+  button { border: 1px solid var(--amber); background: transparent; color: var(--amber); border-radius: 8px; padding: .4rem .8rem; cursor: pointer; }
+  button.primary { background: var(--amber); color: #fff; }
+  button:disabled { opacity: .5; cursor: default; }
+  select, input { border: 1px solid var(--seam); background: var(--sheet); color: var(--ink); border-radius: 8px; padding: .4rem .6rem; }
+  .muted { color: var(--graphite); }
+  code { font-family: var(--mono); font-size: .9em; }
+
+  #login { max-width: 380px; margin: 12vh auto; background: var(--sheet); border: 1px solid var(--seam); border-radius: 12px; padding: 1.4rem; }
+  #login h1 { margin-bottom: .6rem; }
+  #login form { display: flex; gap: .5rem; margin-top: .8rem; }
+  #login input { flex: 1; }
+  .err { color: var(--bad); }
+
+  .status { display: flex; gap: .5rem; flex-wrap: wrap; font-size: .85rem; margin-bottom: 1rem; }
+  .chip { border: 1px solid var(--seam); background: var(--sheet); border-radius: 999px; padding: .15rem .65rem; }
+  .chip.off { border-color: var(--bad); color: var(--bad); }
+
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: .6rem; margin-bottom: 1rem; }
+  .stat { background: var(--sheet); border: 1px solid var(--seam); border-radius: 10px; padding: .7rem .9rem; }
+  .stat b { display: block; font-size: 1.5rem; font-variant-numeric: tabular-nums; line-height: 1.2; }
+  .stat span { color: var(--graphite); font-size: .85rem; }
+  .stat.alert { border-color: var(--bad); background: var(--bad-wash); }
+
+  .problems { font-size: .9rem; margin: -.3rem 0 1rem; }
+  .problems:empty { display: none; }
+
+  /* hourly strip: one column per hour, height = requests, red part = failures */
+  .strip { display: flex; align-items: flex-end; gap: 2px; height: 70px; background: var(--sheet); border: 1px solid var(--seam); border-radius: 10px; padding: .5rem .6rem; margin-bottom: .3rem; }
+  .strip div { flex: 1; display: flex; flex-direction: column-reverse; min-width: 2px; }
+  .strip i { display: block; background: var(--good); opacity: .75; }
+  .strip i.f { background: var(--bad); opacity: 1; }
+  .strip-axis { display: flex; justify-content: space-between; font-size: .75rem; color: var(--graphite); margin-bottom: 1rem; padding: 0 .6rem; }
+
+  .layout { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 1rem; align-items: start; }
+  @media (max-width: 860px) { .layout { grid-template-columns: 1fr; } }
+  table { width: 100%; border-collapse: collapse; background: var(--sheet); border: 1px solid var(--seam); border-radius: 10px; overflow: hidden; font-size: .88rem; }
+  th, td { text-align: left; padding: .45rem .55rem; border-bottom: 1px solid var(--seam); white-space: nowrap; }
+  th { color: var(--graphite); font-weight: 600; font-size: .8rem; }
+  td.q { max-width: 14rem; overflow: hidden; text-overflow: ellipsis; color: var(--graphite); }
+  #list { overflow-x: auto; border-radius: 10px; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  tr.row { cursor: pointer; }
+  tr.row:hover td { background: var(--amber-wash); }
+  tr.row[aria-selected="true"] td { background: var(--amber-wash); }
+  tr.bad td.res { color: var(--bad); font-weight: 600; }
+  tr.slow td.dur { color: var(--amber); font-weight: 600; }
+  .more { margin-top: .6rem; }
+
+  #detail { background: var(--sheet); border: 1px solid var(--seam); border-radius: 10px; padding: 1rem; position: sticky; top: 1rem; }
+  #detail h2 { font-size: 1rem; margin: 0 0 .5rem; }
+  #detail dl { display: grid; grid-template-columns: 6rem 1fr; gap: .25rem .6rem; margin: 0 0 .9rem; font-size: .9rem; }
+  #detail dt { color: var(--graphite); }
+  #detail dd { margin: 0; word-break: break-word; }
+  .call { padding: .4rem 0; border-top: 1px dashed var(--seam); font-size: .85rem; }
+  .call .top { display: flex; gap: .5rem; justify-content: space-between; font-family: var(--mono); }
+  .track { position: relative; height: 10px; margin: .3rem 0; background: var(--paper); border-radius: 3px; }
+  .bar { position: absolute; top: 0; bottom: 0; background: var(--good); border-radius: 3px; min-width: 3px; }
+  .bar.slow { background: var(--amber); }
+  .bar.fail { background: var(--bad); }
+  .call .note { color: var(--graphite); font-family: var(--mono); font-size: .8rem; }
+  .empty { color: var(--graphite); padding: 1.2rem; text-align: center; background: var(--sheet); border: 1px dashed var(--seam); border-radius: 10px; }
+</style>
+</head>
+<body>
+<div id="login" hidden>
+  <h1><span></span>datagate backend</h1>
+  <p class="muted">Owner only. Enter the password you set with <code>wrangler secret put ADMIN_TOKEN</code>.</p>
+  <form id="loginform">
+    <input id="pw" type="password" autocomplete="current-password" aria-label="Password" required>
+    <button class="primary">Open</button>
+  </form>
+  <p class="err" id="loginerr"></p>
+</div>
+
+<main id="app" hidden>
+  <header>
+    <h1><span></span>datagate backend</h1>
+    <select id="range" aria-label="Time range">
+      <option value="3600000">Last hour</option>
+      <option value="86400000" selected>Last 24 hours</option>
+      <option value="604800000">Last 7 days</option>
+      <option value="1209600000">Last 14 days</option>
+    </select>
+    <label class="muted"><input type="checkbox" id="hidechecks"> Hide health checks</label>
+    <button id="refresh">Refresh</button>
+    <button id="checkmodel">Test Gemini</button>
+    <button id="checkagent">Test full question</button>
+    <button id="logout">Sign out</button>
+  </header>
+  <div class="status" id="status"></div>
+  <div class="stats" id="stats"></div>
+  <div class="problems" id="problems"></div>
+  <div class="strip" id="strip" aria-label="Requests per time slot; red is failures"></div>
+  <div class="strip-axis" id="stripaxis"></div>
+  <div class="layout">
+    <div>
+      <div id="list"></div>
+      <button class="more" id="more" hidden>Load older</button>
+    </div>
+    <aside id="detail"><p class="muted">Click a request to see each Gemini call.</p></aside>
+  </div>
+</main>
+
+<script>
+(function () {
+  var TOKEN_KEY = "datagate_admin_token";
+  var token = "";
+  try { token = localStorage.getItem(TOKEN_KEY) || ""; } catch (e) {}
+  var items = [], cursor = null, selected = null;
+  var $ = function (id) { return document.getElementById(id); };
+  var esc = function (s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); };
+  var secs = function (ms) { return ms == null ? "" : (ms / 1000).toFixed(1) + " s"; };
+
+  function api(path) {
+    return fetch(path, { headers: { Authorization: "Bearer " + token }, cache: "no-store" }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (b) {
+        if (r.status === 401) { signOut("Wrong password."); throw new Error("401"); }
+        if (!r.ok) throw new Error(b.error || ("HTTP " + r.status));
+        return b;
+      });
+    });
+  }
+
+  function signOut(msg) {
+    token = ""; try { localStorage.removeItem(TOKEN_KEY); } catch (e) {}
+    $("app").hidden = true; $("login").hidden = false; $("loginerr").textContent = msg || ""; $("pw").focus();
+  }
+
+  function start() {
+    $("login").hidden = true; $("app").hidden = false;
+    api("/admin/api/status").then(function (s) {
+      $("status").innerHTML =
+        '<span class="chip' + (s.logs ? "" : " off") + '">History ' + (s.logs ? "on (kept " + s.keep_days + " days)" : "off: LOGS storage not connected") + "</span>" +
+        '<span class="chip' + (s.key ? "" : " off") + '">Gemini key ' + (s.key ? "set" : "missing") + "</span>" +
+        '<span class="chip">Models: ' + esc(s.models.join(" → ")) + "</span>";
+      if (s.logs) load(true);
+      else $("list").innerHTML = '<div class="empty">History is off. Follow "Owner dashboard" in worker/README.md to connect the LOGS storage, then deploy again.</div>';
+    }).catch(function (e) { if (e.message !== "401") $("status").innerHTML = '<span class="chip off">' + esc(e.message) + "</span>"; });
+  }
+
+  function load(reset) {
+    if (reset) { items = []; cursor = null; }
+    $("refresh").disabled = true;
+    var range = Number($("range").value), since = Date.now() - range;
+    var page = function () {
+      return api("/admin/api/logs" + (cursor ? "?cursor=" + encodeURIComponent(cursor) : "")).then(function (b) {
+        items = items.concat(b.items); cursor = b.cursor;
+        var oldest = items.length ? items[items.length - 1].t : Date.now();
+        if (cursor && oldest > since && items.length < 3000) return page();   // newest first: keep paging until the range is covered
+      });
+    };
+    page().then(render).catch(function (e) { if (e.message !== "401") $("list").innerHTML = '<div class="empty">' + esc(e.message) + "</div>"; })
+      .then(function () { $("refresh").disabled = false; });
+  }
+
+  function visible() {
+    var since = Date.now() - Number($("range").value), hide = $("hidechecks").checked;
+    return items.filter(function (i) { return i.t >= since && !(hide && i.path !== "chat"); });
+  }
+
+  function pct(arr, p) {
+    if (!arr.length) return null;
+    var s = arr.slice().sort(function (a, b) { return a - b; });
+    return s[Math.min(s.length - 1, Math.floor(p * s.length))];
+  }
+
+  function render() {
+    var rows = visible(), fails = rows.filter(function (r) { return !r.ok; });
+    var times = rows.filter(function (r) { return r.ok; }).map(function (r) { return r.ms; });
+    var rate = rows.length ? Math.round((fails.length / rows.length) * 100) : 0;
+    var p95 = pct(times, 0.95);
+    $("stats").innerHTML =
+      stat(rows.length, "requests") +
+      stat(rows.length ? rate + "%" : "–", "failed", rate >= 20) +
+      stat(times.length ? secs(pct(times, 0.5)) : "–", "typical answer time") +
+      stat(p95 != null ? secs(p95) : "–", "slowest 5% take", p95 > 30000) +
+      stat(rows.length ? (rows.reduce(function (s, r) { return s + (r.n || 0); }, 0) / rows.length).toFixed(1) : "–", "Gemini calls per request");
+    var byProblem = {};
+    fails.forEach(function (f) { byProblem[f.problem || "error"] = (byProblem[f.problem || "error"] || 0) + 1; });
+    var countries = {};
+    rows.forEach(function (r) { if (r.country) countries[r.country] = (countries[r.country] || 0) + 1; });
+    var fmt = function (o) { return Object.keys(o).sort(function (a, b) { return o[b] - o[a]; }).map(function (k) { return esc(k) + " " + o[k]; }).join(", "); };
+    $("problems").innerHTML = (fails.length ? "<b>Failures:</b> " + fmt(byProblem) + ". " : "") + (rows.length ? '<span class="muted">Visitors from: ' + (fmt(countries) || "unknown") + "</span>" : "");
+    strip(rows);
+    if (!rows.length) {
+      $("list").innerHTML = '<div class="empty">No requests in this period yet. Ask the demo agent a question, or press "Test full question".</div>';
+    } else {
+      var html = "<table><thead><tr><th>Time</th><th>Kind</th><th>Result</th><th class='num'>Took</th><th class='num'>Gemini</th><th>Where</th><th>Question</th></tr></thead><tbody>";
+      rows.forEach(function (r) {
+        html += '<tr class="row' + (r.ok ? "" : " bad") + (r.ok && r.ms > 20000 ? " slow" : "") + '" tabindex="0" data-key="' + esc(r.key) + '" aria-selected="' + (r.key === selected) + '">' +
+          "<td>" + esc(new Date(r.t).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })) + "</td>" +
+          "<td>" + esc(r.path === "chat" ? (r.client || "chat") : r.path === "health_agent" ? "test: question" : "test: Gemini") + "</td>" +
+          '<td class="res">' + esc(r.ok ? "answered" : (r.problem || "error")) + "</td>" +
+          '<td class="num dur">' + secs(r.ms) + "</td>" +
+          '<td class="num">' + esc(r.n) + "</td>" +
+          "<td>" + esc(r.country || "") + "</td>" +
+          '<td class="q" title="' + esc(r.q) + '">' + esc(r.q) + "</td></tr>";
+      });
+      $("list").innerHTML = html + "</tbody></table>";
+    }
+    $("more").hidden = !cursor;
+  }
+
+  function stat(v, label, alert) { return '<div class="stat' + (alert ? " alert" : "") + '"><b>' + esc(v) + "</b><span>" + esc(label) + "</span></div>"; }
+
+  function strip(rows) {
+    var range = Number($("range").value), slots = range <= 3600000 ? 60 : range <= 86400000 ? 48 : 56;
+    var size = range / slots, now = Date.now(), buckets = [];
+    for (var i = 0; i < slots; i++) buckets.push({ ok: 0, bad: 0 });
+    rows.forEach(function (r) {
+      var idx = slots - 1 - Math.floor((now - r.t) / size);
+      if (idx >= 0 && idx < slots) buckets[idx][r.ok ? "ok" : "bad"]++;
+    });
+    var max = Math.max.apply(null, buckets.map(function (b) { return b.ok + b.bad; }).concat([1]));
+    $("strip").innerHTML = buckets.map(function (b) {
+      return '<div title="' + (b.ok + b.bad) + " requests, " + b.bad + ' failed"><i style="height:' + (b.ok / max) * 56 + 'px"></i><i class="f" style="height:' + (b.bad / max) * 56 + 'px"></i></div>';
+    }).join("");
+    var label = function (ms) { return new Date(ms).toLocaleString([], range > 86400000 ? { month: "short", day: "numeric" } : { hour: "2-digit", minute: "2-digit" }); };
+    $("stripaxis").innerHTML = "<span>" + esc(label(now - range)) + "</span><span>" + esc(label(now - range / 2)) + "</span><span>now</span>";
+  }
+
+  function showDetail(key) {
+    selected = key;
+    Array.prototype.forEach.call(document.querySelectorAll("tr.row"), function (tr) { tr.setAttribute("aria-selected", tr.dataset.key === key); });
+    $("detail").innerHTML = '<p class="muted">Loading…</p>';
+    api("/admin/api/log?key=" + encodeURIComponent(key)).then(function (d) {
+      var span = Math.max(d.ms || 0, 1000);
+      var calls = (d.calls || []).map(function (c) {
+        var cls = !c.ok ? "fail" : c.ms > 10000 ? "slow" : "";
+        var note = c.ok
+          ? [c.tools && c.tools.length ? "asked for " + c.tools.join(", ") : "answered in text", c.finish && c.finish !== "STOP" ? "finish " + c.finish : "",
+             c.tokens && c.tokens.thinking ? c.tokens.thinking + " thinking tokens" : ""].filter(Boolean).join(" · ")
+          : (c.kind || "error") + (c.status ? " (HTTP " + c.status + ")" : "") + ": " + (c.detail || "");
+        return '<div class="call"><div class="top"><span>' + esc((c.step ? "step " + c.step : "call") + (c.final ? " final" : "") + " · " + c.model + (c.attempt > 1 ? " · retry" : "")) + "</span><span>" + secs(c.ms) + "</span></div>" +
+          '<div class="track"><span class="bar ' + cls + '" style="left:' + ((c.t_ms - c.ms) / span) * 100 + "%;width:" + (c.ms / span) * 100 + '%"></span></div>' +
+          '<div class="note">' + esc(note) + "</div></div>";
+      }).join("");
+      $("detail").innerHTML = "<h2>" + esc(d.ok ? "Answered in " + secs(d.ms) : "Failed: " + (d.problem || "error")) + "</h2><dl>" +
+        "<dt>When</dt><dd>" + esc(new Date(d.t).toLocaleString()) + "</dd>" +
+        "<dt>Log id</dt><dd><code>" + esc(d.rid) + "</code></dd>" +
+        "<dt>Client</dt><dd>" + esc(d.client || "–") + "</dd>" +
+        "<dt>From</dt><dd>" + esc([d.country, d.colo && "Cloudflare " + d.colo].filter(Boolean).join(", ") || "–") + "</dd>" +
+        (d.question ? "<dt>Question</dt><dd>" + esc(d.question) + "</dd>" : "") +
+        (d.tools && d.tools.length ? "<dt>Tools</dt><dd>" + esc(d.tools.join(", ")) + "</dd>" : "") +
+        (d.answer ? "<dt>Answer</dt><dd>" + esc(d.answer) + "</dd>" : "") +
+        (d.detail ? "<dt>Error</dt><dd>" + esc(d.detail) + "</dd>" : "") +
+        "</dl><h2>Gemini calls (" + (d.calls || []).length + ")</h2>" + (calls || '<p class="muted">None.</p>');
+    }).catch(function (e) { if (e.message !== "401") $("detail").innerHTML = '<p class="err">' + esc(e.message) + "</p>"; });
+  }
+
+  function runCheck(btn, path) {
+    btn.disabled = true; var label = btn.textContent; btn.textContent = "Running…";
+    fetch(path, { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (b) {
+      btn.textContent = b.ok ? "Passed" : "Failed: " + (b.problem || "error");
+    }).catch(function () { btn.textContent = "Couldn't run"; })
+      .then(function () { setTimeout(function () { btn.textContent = label; btn.disabled = false; load(true); }, 1500); });
+  }
+
+  $("loginform").onsubmit = function (e) {
+    e.preventDefault(); token = $("pw").value; $("pw").value = "";
+    try { localStorage.setItem(TOKEN_KEY, token); } catch (err) {}
+    start();
+  };
+  $("logout").onclick = function () { signOut(""); };
+  $("refresh").onclick = function () { load(true); };
+  $("range").onchange = function () { load(true); };
+  $("hidechecks").onchange = render;
+  $("more").onclick = function () { load(false); };
+  $("checkmodel").onclick = function () { runCheck($("checkmodel"), "/health?model=1"); };
+  $("checkagent").onclick = function () { runCheck($("checkagent"), "/health?agent=1"); };
+  $("list").addEventListener("click", function (e) { var tr = e.target.closest("tr.row"); if (tr) showDetail(tr.dataset.key); });
+  $("list").addEventListener("keydown", function (e) { var tr = e.target.closest("tr.row"); if (tr && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); showDetail(tr.dataset.key); } });
+  if (token) start(); else signOut("");
+})();
+</script>
+</body>
+</html>

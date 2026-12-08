@@ -10,13 +10,26 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 
+def build_admin() -> None:
+    """worker/src/admin.html (the owner dashboard) -> worker/src/admin.js, a module the Worker imports."""
+    html = (ROOT / "worker/src/admin.html").read_text()
+    (ROOT / "worker/src/admin.js").write_text(
+        "// Generated from admin.html by scripts/bundle_worker.py. Edit admin.html, then rerun it.\n"
+        "export const ADMIN_HTML = " + json.dumps(html, ensure_ascii=False) + ";\n"
+    )
+
+
 def main() -> None:
+    build_admin()
     gate = (ROOT / "docs/gate.js").read_text()
     gate = re.sub(r"^export\s+", "", gate, flags=re.M)
     demo = json.loads((ROOT / "docs/demo-data.json").read_text())
     worker = (ROOT / "worker/src/index.js").read_text()
     worker = re.sub(r'^import .*gate\.js";\n', "", worker, flags=re.M)
     worker = re.sub(r"^import demo from .*\n", "", worker, flags=re.M)
+    admin = (ROOT / "worker/src/admin.js").read_text().replace("export const ADMIN_HTML", "const ADMIN_HTML")
+    worker = re.sub(r'^import \{ ADMIN_HTML \} from .*\n', "", worker, flags=re.M)
+    gate = gate + "\n" + admin
     worker = worker.replace("export async function runAgent", "async function runAgent")
     out = ROOT / "worker/dist/datagate-demo-agent.js"
     out.parent.mkdir(parents=True, exist_ok=True)
