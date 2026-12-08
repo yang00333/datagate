@@ -14,6 +14,10 @@ HERE = Path(__file__).parent
 TABLES = {
     "pond_conditions": HERE / "foundations/aquaculture/analytics_dashboard.csv",
     "test_capacity_plan": HERE / "foundations/semiconductor_test/planning_dashboard.csv",
+    # small reference tables the ontology links to (demo data)
+    "farms": HERE / "reference/farms.csv",
+    "ponds": HERE / "reference/ponds.csv",
+    "products": HERE / "reference/products.csv",
 }
 
 

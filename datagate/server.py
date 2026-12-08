@@ -18,6 +18,8 @@ from .gate import Gate, NotFound, QueryError
 INSTRUCTIONS = (
     "datagate gives you read-only access to curated datasets. "
     "Call list_datasets first, then describe_dataset to see columns and sample rows. "
+    "Call describe_ontology to see how the business objects connect (links) and which shared "
+    "metrics are defined; prefer a defined metric over computing your own. "
     "Use query to filter, group and aggregate; never guess numbers. "
     "Call get_data_quality before relying on a dataset, and mention any failed checks or "
     "held-back rows to the user."
@@ -60,6 +62,12 @@ def build_server(gate: Gate) -> MCPServer:
             raise ToolError(str(exc)) from None
 
     @server.tool()
+    def describe_ontology() -> dict[str, Any]:
+        """The business objects you can see (Pond, Product, ...), the links between them, and the
+        shared metric definitions. Read linked columns in query as <link>.<column>, e.g. pond.species."""
+        return gate.describe_ontology()
+
+    @server.tool()
     def get_data_quality(dataset: str) -> dict[str, Any]:
         """How far to trust a dataset: when it was last validated, which checks passed,
         and how many rows were held back and why.
@@ -82,16 +90,18 @@ def build_server(gate: Gate) -> MCPServer:
         order_by: dict[str, Any] | None = None,
         limit: int = 50,
     ) -> dict[str, Any]:
-        """Read-only question over one dataset, without SQL. Only your granted columns are usable.
+        """Read-only question over one dataset, without SQL. Only your granted columns and rows are usable.
+        Columns of linked objects are written <link>.<column>, e.g. "pond.species" (see describe_ontology).
 
         Args:
             dataset: dataset name from list_datasets
             select: columns to return (omit for all; not used with group_by/aggregate)
             where: filters, all must match, e.g. [{"column": "pond_id", "op": "=", "value": "P1"}].
                 Operators: = != > >= < <=
-            group_by: columns to group by, e.g. ["pond_id"]
-            aggregate: e.g. [{"fn": "min", "column": "do_mg_l"}, {"fn": "count"}].
-                fn is count, sum, avg, min or max; results are named like "min_do_mg_l" or "count"
+            group_by: columns to group by, e.g. ["pond_id"] or ["product.product_family"]
+            aggregate: e.g. [{"fn": "min", "column": "do_mg_l"}, {"fn": "count"}, {"metric": "total_feed_kg"}].
+                fn is count, sum, avg, min or max; results are named like "min_do_mg_l" or "count";
+                a metric's result is named after the metric
             order_by: e.g. {"column": "min_do_mg_l", "desc": false}
             limit: max rows to return (1-100, default 50)
         """

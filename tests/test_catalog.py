@@ -15,7 +15,7 @@ def with_clients(clients):
 
 
 def test_example_catalog_loads(catalog):
-    assert set(catalog.datasets) == {"pond_conditions", "test_capacity_plan"}
+    assert set(catalog.datasets) == {"pond_conditions", "test_capacity_plan", "farms", "ponds", "products"}
     assert set(catalog.clients) == {"pond_ops", "feed_partner", "test_ops", "materials_supplier"}
     assert catalog.clients["feed_partner"].entitlements["pond_conditions"] == (
         "ts", "pond_id", "water_temp_c", "feed_kg",

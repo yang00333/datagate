@@ -1,0 +1,4 @@
+product_id,product_family,package,material_supplier_id
+PA-100,power management IC,QFN-48,MS-1
+PB-220,power management IC,QFN-64,MS-1
+PC-310,RF front-end module,LGA-32,MS-2

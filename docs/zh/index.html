@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="datagate-agent-url" content="https://datagate-demo-agent.yannie00333.workers.dev">
 <title>datagate：每个 agent 只能看到它所属客户被授权的数据</title>
-<meta name="description" content="开源 MCP 服务器：每个客户的 AI agent 只能访问被授权的数据集和列，并附带数据可信度证据。">
+<meta name="description" content="开源 MCP 服务器：每个客户的 AI agent 只能访问被授权的数据集、列和行，并附带数据可信度证据。">
 <style>
   @font-face { font-family: "Archivo Black"; src: url("../fonts/ArchivoBlack-Regular.ttf") format("truetype"); font-display: swap; }
   @font-face { font-family: "DM Sans"; src: url("../fonts/DMSans.ttf") format("truetype"); font-weight: 100 1000; font-display: swap; }
@@ -174,7 +174,7 @@
 <main id="main">
   <div class="wrap hero">
     <h1>每个 agent，只看到它该看的数据。</h1>
-    <p class="lede">datagate 是面向数据团队的开源 MCP 服务器。客户的 AI agent 可以直接读取你的数据，但只能访问该客户被授权的数据集和列，并同时拿到数据新鲜度和质量的证据。</p>
+    <p class="lede">datagate 是面向数据团队的开源 MCP 服务器。客户的 AI agent 可以直接读取你的数据，但只能访问该客户被授权的数据集、列和行，并同时拿到数据新鲜度和质量的证据。</p>
 
     <div class="gate" aria-labelledby="gate-title">
       <div class="gate-head">
@@ -228,7 +228,7 @@
       <p class="sub">把 agent 连到数据库很容易。难的是确保供应商的 agent 读不到你内部的产能数据，并让每个 agent 都知道数据上次校验是什么时候。datagate 负责的就是这部分。</p>
       <ol class="flow">
         <li><h3>准备</h3><p>数据管道清洗、校验数据并生成运行报告。演示使用<a href="https://yang00333.github.io/data-to-ai-foundations">Data-to-AI Foundations</a> 为一家养鱼场和一个半导体测试车间跑出的结果。</p></li>
-        <li><h3>授权</h3><p>一个 YAML 目录文件列出所有数据集、每列的含义，以及每个客户可以看到哪些列。每个客户拿到自己的密钥。</p></li>
+        <li><h3>授权</h3><p>一个 YAML 目录文件列出所有数据集和每列的含义、业务对象之间的关联（读数属于鱼塘，鱼塘属于养殖场）、统一的指标定义，以及每个客户可以看到哪些列和行。每个客户拿到自己的密钥。</p></li>
         <li><h3>服务</h3><p>任何 MCP agent（Claude、ChatGPT、Gemini、通义千问、DeepSeek 或自建 agent）都可以用该密钥接入。datagate 检查每个请求，并自己生成每一条查询。</p></li>
       </ol>
     </div>
@@ -236,13 +236,14 @@
 
   <section id="tools">
     <div class="wrap">
-      <h2>四个工具，仅此而已</h2>
-      <p class="sub">agent 从不发送 SQL。它们只能从这四个工具中选择，datagate 会按客户的授权逐列检查。</p>
+      <h2>五个工具，仅此而已</h2>
+      <p class="sub">agent 从不发送 SQL。它们只能从这五个工具中选择，datagate 会按客户的授权逐列、逐行检查。</p>
       <dl class="tools">
         <div><dt>list_datasets()</dt><dd>该客户可以使用的数据集，以及各自的更新频率。</dd></div>
         <div><dt>describe_dataset(dataset)</dt><dd>该客户可见的列及其含义、行数和示例行。被屏蔽的列不会被提及。</dd></div>
+        <div><dt>describe_ontology()</dt><dd>该客户可见的业务对象、对象之间的关联，以及所有人共用的指标定义。</dd></div>
         <div><dt>get_data_quality(dataset)</dt><dd>数据何时校验、哪些检查通过、哪些行被拦下以及原因。</dd></div>
-        <div><dt>query(dataset, where, group_by, aggregate)</dt><dd>只能对已授权的列做筛选和汇总，最多返回 100 行。</dd></div>
+        <div><dt>query(dataset, where, group_by, aggregate)</dt><dd>只能对已授权的列和行做筛选和汇总，最多返回 100 行。也可以用 <code>product.product_family</code> 这样的关联列和统一指标。</dd></div>
       </dl>
     </div>
   </section>
@@ -279,13 +280,13 @@ const CLIENTS = {
     ask: ["这些鱼塘数据可信吗？", "溶解氧什么时候最低？最低是多少？", "总共投喂了多少饲料？"] },
   feed_partner:       { label: "饲料供应商",   domain: "养鱼场",       dataset: "pond_conditions",
     who: "外部的饲料供应商",
-    ask: ["总共投喂了多少饲料？", "最高水温是多少？", "溶解氧水平怎么样？"] },
+    ask: ["总共投喂了多少饲料？", "这个鱼塘属于哪个养殖场？", "溶解氧水平怎么样？"] },
   test_ops:           { label: "测试团队",     domain: "芯片测试车间", dataset: "test_capacity_plan",
     who: "晶圆厂的测试运营团队",
-    ask: ["测试计划数据可信吗？", "PA-100 哪些天测试机时不够？", "哪个产品的物料覆盖率最差？"] },
+    ask: ["测试计划数据可信吗？", "PA-100 哪些天测试机时不够？", "哪个产品系列最常出现测试机时不足？"] },
   materials_supplier: { label: "物料供应商",   domain: "芯片测试车间", dataset: "test_capacity_plan",
     who: "外部的物料供应商",
-    ask: ["哪些产品有缺料风险？", "PB-220 总共需要多少物料？", "可用的测试机时有多少？"] },
+    ask: ["我供应的产品里哪些有缺料风险？", "PC-310 需要多少物料？", "可用的测试机时有多少？"] },
 };
 const COLS = {
   ts: "时间", pond_id: "鱼塘编号", do_mg_l: "平均溶解氧（mg/L）", do_min_mg_l: "区间内最低溶解氧（mg/L）",
@@ -351,7 +352,7 @@ function renderStrip(animateOnly) {
 
 function renderAgent() {
   const c = CLIENTS[client];
-  $("agent-sub").textContent = `这个 agent 为${c.who}工作。它只能用该客户的密钥，通过 datagate 的四个工具访问数据。用中文提问，它会用中文回答。`;
+  $("agent-sub").textContent = `这个 agent 为${c.who}工作。它只能用该客户的密钥，通过 datagate 的五个工具访问数据。用中文提问，它会用中文回答。`;
   $("chat-title").textContent = `以${c.label}的身份提问`;
   const asks = $("asks"); asks.innerHTML = "";
   for (const q of c.ask) { const b = el("button", null, q); b.onclick = () => ask(q); asks.appendChild(b); }
@@ -415,7 +416,7 @@ async function ask(text) {
 function renderRaw() {
   const own = CLIENTS[client].dataset;
   const other = own === "pond_conditions" ? "test_capacity_plan" : "pond_conditions";
-  const calls = [["list_datasets", {}], ["describe_dataset", { dataset: own, sample_rows: 2 }],
+  const calls = [["list_datasets", {}], ["describe_dataset", { dataset: own, sample_rows: 2 }], ["describe_ontology", {}],
                  ["get_data_quality", { dataset: own }], ["describe_dataset", { dataset: other, sample_rows: 2 }]];
   const box = $("rawbtns"); box.innerHTML = ""; $("rawout").innerHTML = "";
   for (const [tool, args] of calls) {

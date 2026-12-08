@@ -1,15 +1,44 @@
 # datagate demo catalog: two domains, four clients.
-# The data comes from Data-to-AI Foundations pipeline runs
+# The readings and plans come from Data-to-AI Foundations pipeline runs
 # (https://github.com/yang00333/data-to-ai-foundations): agriculture (fish-pond water
-# quality) and manufacturing (semiconductor test planning).
+# quality) and manufacturing (semiconductor test planning). The small reference tables
+# (farms, ponds, products) are demo data in examples/reference/.
 # Paths are relative to this file.
+#
+# The catalog is also a light ontology:
+#   object:   the business thing each dataset describes (Pond, Product, ...)
+#   links:    how objects connect; agents read linked columns as <link>.<column>, e.g. pond.species
+#   metrics:  business numbers defined once, so every agent computes them the same way
+#   rows:     row-level access, which can follow links ("only readings from ponds I supply")
 
 backend:
   type: sqlite            # or: duckdb  (pip install 'datagate[duckdb]')
   path: demo.sqlite       # run `python examples/make_demo_data.py` to create it
 
 datasets:
+  farms:
+    object: Farm
+    description: The farms in the network.
+    freshness: on change
+    columns:
+      farm_id:       { type: text, description: Farm identifier }
+      farm_name:     { type: text, description: Farm name }
+      region:        { type: text, description: Province or region }
+      owner_company: { type: text, description: Company that owns the farm }
+
+  ponds:
+    object: Pond
+    description: Each pond, which farm it belongs to, what it raises, and who supplies its feed.
+    freshness: on change
+    columns:
+      pond_id:          { type: text,  description: Pond identifier }
+      farm_id:          { type: text,  description: Farm the pond belongs to }
+      species:          { type: text,  description: What the pond raises }
+      area_m2:          { type: float, description: Pond surface area in square meters }
+      feed_supplier_id: { type: text,  description: Supplier that delivers this pond's feed }
+
   pond_conditions:
+    object: Pond reading
     description: Water quality, weather and feeding for each fish pond, every 15 minutes.
     freshness: every 15 minutes
     table: pond_conditions
@@ -28,7 +57,18 @@ datasets:
       feed_kg:      { type: float, description: Feed given in the interval, kg }
       low_oxygen:   { type: boolean, description: "true when oxygen fell below the safe level" }
 
+  products:
+    object: Product
+    description: Each product on the test floor and who supplies its materials.
+    freshness: on change
+    columns:
+      product_id:           { type: text, description: Product identifier }
+      product_family:       { type: text, description: Product family }
+      package:              { type: text, description: Package type }
+      material_supplier_id: { type: text, description: Supplier of this product's test materials }
+
   test_capacity_plan:
+    object: Test plan day
     description: Daily semiconductor test plan per product, with tester capacity and material coverage.
     freshness: daily
     table: test_capacity_plan
@@ -48,6 +88,48 @@ datasets:
       material_needed_units: { type: float, description: planned_lots x units_per_lot }
       material_cover_ratio:  { type: float, description: "units_on_hand / material_needed_units (below 1 = shortage)" }
 
+links:
+  - { name: pond,    from: pond_conditions.pond_id,       to: ponds.pond_id,       description: The pond this reading was taken in }
+  - { name: farm,    from: ponds.farm_id,                 to: farms.farm_id,       description: The farm this pond belongs to }
+  - { name: product, from: test_capacity_plan.product_id, to: products.product_id, description: The product this plan line is for }
+
+metrics:
+  total_feed_kg:
+    dataset: pond_conditions
+    description: Total feed given, in kg
+    fn: sum
+    column: feed_kg
+  low_oxygen_intervals:
+    dataset: pond_conditions
+    description: Number of 15-minute intervals where oxygen fell below the safe level
+    fn: count
+    where: [{ column: low_oxygen, op: "=", value: true }]
+  avg_dissolved_oxygen:
+    dataset: pond_conditions
+    description: Average dissolved oxygen, mg/L
+    fn: avg
+    column: do_mg_l
+  short_capacity_days:
+    dataset: test_capacity_plan
+    description: Days where planned testing needed more tester hours than were available
+    fn: count
+    where: [{ column: capacity_gap_hours, op: "<", value: 0 }]
+  total_capacity_gap_hours:
+    dataset: test_capacity_plan
+    description: Spare tester hours summed over days (negative = net short)
+    fn: sum
+    column: capacity_gap_hours
+  material_shortage_days:
+    dataset: test_capacity_plan
+    description: Days where material on hand did not cover the plan (cover ratio below 1)
+    fn: count
+    where: [{ column: material_cover_ratio, op: "<", value: 1 }]
+  total_material_needed_units:
+    dataset: test_capacity_plan
+    description: Material units the plan consumes
+    fn: sum
+    column: material_needed_units
+
 clients:
   # DEMO ONLY. Plain-text keys are the client name + "_key", e.g. demo_pond_ops_key.
   # For real clients run `datagate new-key` and paste only the hash here.
@@ -56,20 +138,32 @@ clients:
     api_key_sha256: 25fa3e6bd51fb3249b315850f5de628b156d450593d444b50ee37bde7f954897
     datasets:
       pond_conditions: {}
+      ponds: {}
+      farms: {}
 
-  feed_partner:             # agriculture: outside feed supplier, sees feeding context only
+  feed_partner:             # agriculture: outside feed supplier FS-1, sees feeding context for its own ponds only
     api_key_sha256: 88048450ad7f0a04fb86f4ed5c3cf5481de810c46ec1406b51740d88ed08c9c0
     datasets:
       pond_conditions:
         columns: [ts, pond_id, water_temp_c, feed_kg]
+        rows: { via: pond, column: feed_supplier_id, op: "=", value: FS-1 }   # follows the link to ponds
+      ponds:
+        columns: [pond_id, species, area_m2]
+        rows: { column: feed_supplier_id, op: "=", value: FS-1 }
+      # no farms grant: the supplier can't see who owns the farm
 
   test_ops:                 # manufacturing: the fab's test-operations team
     api_key_sha256: 928b6364ffa8873b8acf3e3d46bbf11ab6b8a524e9d600df8673693b6b11b28a
     datasets:
       test_capacity_plan: {}
+      products: {}
 
-  materials_supplier:       # manufacturing: outside supplier, sees material demand, not tester capacity
+  materials_supplier:       # manufacturing: outside supplier MS-1, sees material demand for its own products only
     api_key_sha256: b59c2a60350029f20c438cd2054fce46012c57ea766f4076d6874ba600de8762
     datasets:
       test_capacity_plan:
         columns: [ts, product_id, planned_lots, units_per_lot, material_needed_units, material_cover_ratio]
+        rows: { via: product, column: material_supplier_id, op: "=", value: MS-1 }
+      products:
+        columns: [product_id, product_family, package]
+        rows: { column: material_supplier_id, op: "=", value: MS-1 }

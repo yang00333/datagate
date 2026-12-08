@@ -5,11 +5,14 @@
 Data teams already know how to deliver data to clients: files, shares, warehouse grants.
 Now clients want their AI agents to read that data directly. datagate is an
 [MCP](https://modelcontextprotocol.io) server that sits in front of your data and
-gives each client's agent exactly the datasets and columns that client is entitled to.
+gives each client's agent exactly the datasets, columns and rows that client is entitled to.
 Nothing more.
 
 - **One catalog, many clients.** A single YAML file describes your datasets and who can see what.
-- **Column-level grants.** Client A sees regional yields; client B also sees farm IDs.
+- **Column- and row-level grants.** Client A sees regional yields; client B also sees farm IDs, but only for its own farms.
+- **A light ontology.** The catalog names the business object behind each dataset, how objects link
+  (a reading belongs to a pond, a pond to a farm), and metrics defined once. Agents read linked columns
+  as `pond.farm.region` and use shared metrics; datagate joins only along declared links.
 - **Agent-friendly metadata.** Column meanings, freshness, row counts and sample rows,
   so the agent understands the data before querying it.
 - **Quality evidence for agents.** `get_data_quality` reads the pipeline's own run report: when the data
@@ -20,11 +23,12 @@ Nothing more.
 
 > Live demo: https://yang00333.github.io/datagate (talk to an agent connected to datagate, no install)
 >
-> Status: early (v0.1). Works with SQLite and DuckDB. Tools: `list_datasets`, `describe_dataset`, `get_data_quality`, `query`.
+> Status: early (v0.1). Works with SQLite and DuckDB. Tools: `list_datasets`, `describe_dataset`, `describe_ontology`, `get_data_quality`, `query`.
 
 The demo serves real outputs from two [Data-to-AI Foundations](https://github.com/yang00333/data-to-ai-foundations)
 pipeline runs: **agriculture** (fish-pond water quality) and **manufacturing** (semiconductor test planning),
-to four clients with different grants.
+to four clients with different grants. Small reference tables (farms, ponds, products) give the ontology something to
+link to: the materials supplier only sees the products it supplies, and the feed supplier can't see who owns the farm.
 
 ## Quick start (5 minutes)
 
@@ -84,19 +88,71 @@ clients:
 
 Create a client key with `datagate new-key`. Give the key to the client and put only the hash in the catalog.
 
+## The ontology: objects, links, metrics, row-level access
+
+All optional, all in the same catalog file, all checked when the server starts.
+
+```yaml
+datasets:
+  crop_yields:
+    object: Harvest            # the business thing one row describes
+    ...
+  farms:
+    object: Farm
+    columns:
+      farm_id:  { type: text, description: Farm identifier }
+      region:   { type: text, description: Province }
+      buyer_id: { type: text, description: Company buying this farm's crop }
+
+links:                         # many-to-one: crop_yields.farm_id points at farms.farm_id
+  - { name: farm, from: crop_yields.farm_id, to: farms.farm_id, description: The farm that harvested }
+
+metrics:                       # defined once, so every agent computes them the same way
+  avg_yield:
+    dataset: crop_yields
+    fn: avg                    # count, sum, avg, min, max
+    column: yield_t_ha
+    where: [{ column: yield_t_ha, op: ">", value: 0 }]   # optional
+
+clients:
+  acme_foods:
+    datasets:
+      crop_yields:
+        columns: [month, farm_id, yield_t_ha]
+        rows: { via: farm, column: buyer_id, op: "=", value: ACME }   # only harvests from farms ACME buys from
+      farms:
+        columns: [farm_id, region]
+        rows: { column: buyer_id, op: "=", value: ACME }
+```
+
+What agents get:
+
+- `describe_ontology()` lists the objects, links and metrics **this client** can use. A link only shows when the
+  client is granted both ends and both join columns; a metric only shows when the client may see every column it uses.
+- In `query`, a linked column is written `<link>.<column>` and links chain: `farm.region`, `pond.farm.region`.
+  datagate turns that into a `LEFT JOIN` along the declared link; agents still never write SQL.
+- A metric is used as `aggregate: [{"metric": "avg_yield"}]`, and its result is named after the metric.
+- Row rules are added to every query, sample and row count. A rule can follow links (`via`), and the joined
+  object's own rules apply too: if a client may see a harvest but not the farm, the farm's columns come back empty.
+  The rule's column doesn't have to be one the client can read, and its details are never shown to the agent.
+
 ## Tools exposed to agents
 
 | Tool | What it returns |
 |---|---|
 | `list_datasets()` | Datasets this client can access, with description and freshness |
-| `describe_dataset(dataset, sample_rows=5)` | Allowed columns with types and meanings, row count, up to 20 sample rows |
+| `describe_dataset(dataset, sample_rows=5)` | Allowed columns with types and meanings, row count, up to 20 sample rows, plus the dataset's links and metrics |
+| `describe_ontology()` | The business objects this client can see, the links between them, and the shared metric definitions |
 | `get_data_quality(dataset)` | Validation time, checks passed or failed, rows held back and why |
-| `query(dataset, select, where, group_by, aggregate, order_by, limit)` | Read-only filters and aggregates over granted columns, up to 100 rows |
+| `query(dataset, select, where, group_by, aggregate, order_by, limit)` | Read-only filters and aggregates over granted columns and rows, linked columns and metrics, up to 100 rows |
 
 ## Roadmap
 
 - [x] `query` tool: read-only, structured filters and aggregates, row limits
 - [x] Live demo agent on the web page, no install ([worker/](worker/README.md))
+- [x] Light ontology: objects, links (safe joins), shared metrics, row-level access that follows links
+- [ ] Column tags (`public`, `sensitive`) and grants by tag
+- [ ] Masking rules for sensitive columns
 - [ ] Query log per client (who asked what, when), the basis for usage reporting and billing
 - [ ] Generate `catalog.yaml` straight from a Data-to-AI Foundations run
 - [ ] `get_usage` tool

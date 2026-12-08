@@ -39,6 +39,40 @@ CALLS = [
     ("materials_supplier", "query", {"dataset": "test_capacity_plan", "select": ["tester_hours"]}),
     ("feed_partner", "query", {"dataset": "pond_conditions", "limit": 3}),
     ("pond_ops", "query", {"dataset": "pond_conditions", "aggregate": [{"fn": "median", "column": "ph"}]}),
+    # ontology: objects, links, metrics, row rules
+    ("pond_ops", "describe_ontology", {}),
+    ("feed_partner", "describe_ontology", {}),
+    ("materials_supplier", "describe_ontology", {}),
+    ("test_ops", "describe_ontology", {}),
+    ("pond_ops", "describe_dataset", {"dataset": "pond_conditions", "sample_rows": 1}),
+    ("feed_partner", "describe_dataset", {"dataset": "ponds", "sample_rows": 5}),
+    ("materials_supplier", "describe_dataset", {"dataset": "products", "sample_rows": 5}),
+    ("materials_supplier", "describe_dataset", {"dataset": "test_capacity_plan", "sample_rows": 20}),
+    ("pond_ops", "query", {"dataset": "pond_conditions", "group_by": ["pond.farm.farm_name", "pond.species"],
+                           "aggregate": [{"metric": "total_feed_kg"}, {"metric": "low_oxygen_intervals"},
+                                         {"metric": "avg_dissolved_oxygen"}, {"fn": "max", "column": "pond.area_m2"}]}),
+    ("pond_ops", "query", {"dataset": "pond_conditions", "select": ["ts", "pond.species", "pond.farm.region"], "limit": 3}),
+    ("feed_partner", "query", {"dataset": "pond_conditions", "group_by": ["pond.species"], "aggregate": [{"metric": "total_feed_kg"}]}),
+    ("feed_partner", "query", {"dataset": "pond_conditions", "select": ["pond.farm.region"]}),
+    ("feed_partner", "query", {"dataset": "pond_conditions", "aggregate": [{"metric": "avg_dissolved_oxygen"}]}),
+    ("feed_partner", "query", {"dataset": "ponds", "select": ["feed_supplier_id"]}),
+    ("test_ops", "query", {"dataset": "test_capacity_plan", "group_by": ["product.product_family"],
+                           "aggregate": [{"metric": "short_capacity_days"}, {"metric": "total_capacity_gap_hours"},
+                                         {"metric": "material_shortage_days"}, {"fn": "count"}],
+                           "order_by": {"column": "short_capacity_days", "desc": True}}),
+    ("test_ops", "query", {"dataset": "test_capacity_plan", "select": ["ts", "product_id", "product.package"],
+                           "where": [{"column": "product.product_family", "op": "=", "value": "RF front-end module"},
+                                     {"column": "capacity_gap_hours", "op": "<", "value": "0"}],
+                           "order_by": {"column": "ts", "desc": True}, "limit": 4}),
+    ("materials_supplier", "query", {"dataset": "test_capacity_plan", "group_by": ["product_id"],
+                                     "aggregate": [{"metric": "total_material_needed_units"}, {"metric": "material_shortage_days"}]}),
+    ("materials_supplier", "query", {"dataset": "test_capacity_plan", "where": [{"column": "product_id", "op": "=", "value": "PC-310"}],
+                                     "aggregate": [{"fn": "count"}, {"metric": "total_material_needed_units"}]}),
+    ("materials_supplier", "query", {"dataset": "test_capacity_plan", "aggregate": [{"metric": "short_capacity_days"}]}),
+    ("materials_supplier", "query", {"dataset": "test_capacity_plan", "select": ["product.material_supplier_id"]}),
+    ("materials_supplier", "query", {"dataset": "products", "select": ["product_id", "package"]}),
+    ("pond_ops", "query", {"dataset": "ponds", "aggregate": [{"metric": "total_feed_kg"}]}),
+    ("pond_ops", "query", {"dataset": "pond_conditions", "select": ["pond..species"]}),
 ]
 
 
@@ -51,6 +85,8 @@ def python_call(gate_for, client, tool, args):
             return {"result": gate.describe_dataset(args["dataset"], args.get("sample_rows", 5))}
         if tool == "get_data_quality":
             return {"result": gate.get_data_quality(args["dataset"])}
+        if tool == "describe_ontology":
+            return {"result": gate.describe_ontology()}
         spec = dict(args)
         return {"result": gate.query(spec.pop("dataset"), **spec)}
     except (NotFound, QueryError) as exc:

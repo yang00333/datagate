@@ -8,8 +8,8 @@ from datagate.server import AuthError, build_gate, build_server
 
 
 def test_list_only_shows_entitled_datasets(gate_for):
-    assert [d["name"] for d in gate_for("test_ops").list_datasets()] == ["test_capacity_plan"]
-    assert [d["name"] for d in gate_for("feed_partner").list_datasets()] == ["pond_conditions"]
+    assert [d["name"] for d in gate_for("test_ops").list_datasets()] == ["test_capacity_plan", "products"]
+    assert [d["name"] for d in gate_for("feed_partner").list_datasets()] == ["pond_conditions", "ponds"]
 
 
 def test_describe_hides_columns_the_client_cannot_see(gate_for):
@@ -19,7 +19,8 @@ def test_describe_hides_columns_the_client_cannot_see(gate_for):
     assert "material_cover_ratio" in names
     for row in info["sample_rows"]:
         assert set(row) == set(names)
-    assert info["row_count"] == 90
+    assert info["row_count"] == 60          # row rule: only MS-1's products (PA-100, PB-220), not PC-310
+    assert info["row_access"] == "only the rows you are entitled to"
 
 
 def test_agriculture_rows_come_from_the_pipeline_output(gate_for):
@@ -72,7 +73,7 @@ def test_mcp_tools_end_to_end(catalog):
 
     async def run():
         tools = {t.name for t in await server.list_tools()}
-        assert tools == {"list_datasets", "describe_dataset", "get_data_quality", "query"}
+        assert tools == {"list_datasets", "describe_dataset", "describe_ontology", "get_data_quality", "query"}
         return (
             await server.call_tool("describe_dataset", {"dataset": "pond_conditions", "sample_rows": 2}),
             await server.call_tool("get_data_quality", {"dataset": "pond_conditions"}),

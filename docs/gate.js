@@ -30,12 +30,81 @@ function matches(v, op, x) {
   return { "=": c === 0, "!=": c !== 0, ">": c > 0, ">=": c >= 0, "<": c < 0, "<=": c <= 0 }[op];
 }
 
+const show = v => (typeof v === "boolean" ? (v ? "true" : "false") : String(v));
+
+// Cast a filter value the way datagate/query.py does (booleans as text, numbers for numeric columns).
+function castValue(v, c, ds) {
+  if (typeof v === "boolean") return v ? "true" : "false";
+  if (NUMERIC.has(ds.columns[c][0].toLowerCase()) && typeof v === "string") {
+    const n = Number(v);
+    if (v.trim() === "" || Number.isNaN(n)) throw new QueryError(`Column '${c}' is numeric; '${v}' is not a number.`);
+    return n;
+  }
+  if (v !== null && v !== undefined && !["string", "number"].includes(typeof v)) {
+    throw new QueryError(`Filter value for '${c}' must be a string, number or boolean.`);
+  }
+  return v;
+}
+
 export class Gate {
   constructor(demo, apiKey) {
     this.demo = demo;
     this.client = demo.clients[apiKey] || null;
     if (!this.client) throw new NotFound("DATAGATE_API_KEY does not match any client in the catalog.");
+    this.links = demo.links || [];
+    this.metrics = demo.metrics || {};
+    this.index = new Map();   // "dataset.column" -> Map(key -> rows), for following links
   }
+
+  // ---------- ontology helpers (mirror datagate/catalog.py) ----------
+
+  rules(dataset) { return (this.client.rows || {})[dataset] || []; }
+
+  linkFrom(dataset, name) { return this.links.find(l => l.source === dataset && l.name === name); }
+
+  visibleLinks(dataset) {
+    const g = this.client.grants;
+    return this.links.filter(l => l.source === dataset && g[l.source] && g[l.target]
+      && g[l.source].includes(l.source_column) && g[l.target].includes(l.target_column));
+  }
+
+  visibleMetrics(dataset) {
+    const allowed = this.client.grants[dataset];
+    if (!allowed) return [];
+    return Object.entries(this.metrics).filter(([, m]) => m.dataset === dataset
+      && (m.column === null || allowed.includes(m.column)) && m.where.every(f => allowed.includes(f.column)))
+      .map(([name, m]) => ({ name, ...m }));
+  }
+
+  lookup(dataset, column, key) {
+    const id = `${dataset}.${column}`;
+    if (!this.index.has(id)) {
+      const m = new Map();
+      for (const r of this.demo.datasets[dataset].rows) {
+        const k = JSON.stringify(r[column] ?? null);
+        if (!m.has(k)) m.set(k, []);
+        m.get(k).push(r);
+      }
+      this.index.set(id, m);
+    }
+    if (key === null || key === undefined) return [];
+    return this.index.get(id).get(JSON.stringify(key)) || [];
+  }
+
+  // Does one row rule hold for a row? A rule `via` links holds if some linked row satisfies the rest (SQL IN).
+  ruleHolds(dataset, row, rule) {
+    const ds = this.demo.datasets[dataset];
+    if (!rule.via.length) return matches(row[rule.column], rule.op, castValue(rule.value, rule.column, ds));
+    const link = this.linkFrom(dataset, rule.via[0]);
+    const rest = { ...rule, via: rule.via.slice(1) };
+    return this.lookup(link.target, link.target_column, row[link.source_column]).some(r => this.ruleHolds(link.target, r, rest));
+  }
+
+  visibleRow(dataset, row) { return this.rules(dataset).every(rule => this.ruleHolds(dataset, row, rule)); }
+
+  visibleRows(dataset) { return this.demo.datasets[dataset].rows.filter(r => this.visibleRow(dataset, r)); }
+
+  rowAccess(dataset) { return this.rules(dataset).length ? "only the rows you are entitled to" : "all rows"; }
 
   allowed(dataset) {
     if (!(dataset in this.client.grants) || !(dataset in this.demo.datasets)) {
@@ -55,10 +124,32 @@ export class Gate {
     const allowed = this.allowed(dataset);
     const ds = this.demo.datasets[dataset];
     const n = Math.max(0, Math.min(parseInt(sampleRows, 10) || 0, MAX_SAMPLE_ROWS));
-    return {
-      name: dataset, description: ds.description, freshness: ds.freshness, row_count: ds.rows.length,
+    const rows = this.visibleRows(dataset);
+    const out = {
+      name: dataset, description: ds.description, freshness: ds.freshness, row_count: rows.length,
       columns: allowed.map(c => ({ name: c, type: ds.columns[c][0], description: ds.columns[c][1] })),
-      sample_rows: ds.rows.slice(0, n).map(r => Object.fromEntries(allowed.map(c => [c, round4(r[c])]))),
+      sample_rows: rows.slice(0, n).map(r => Object.fromEntries(allowed.map(c => [c, round4(r[c] ?? null)]))),
+    };
+    if (ds.object) out.object = ds.object;
+    const links = this.visibleLinks(dataset);
+    if (links.length) out.links = links.map(l => ({ name: l.name, to: l.target, description: l.description, use_as: `${l.name}.<column>` }));
+    const metrics = this.visibleMetrics(dataset);
+    if (metrics.length) out.metrics = metrics.map(m => ({ name: m.name, description: m.description }));
+    if (this.rules(dataset).length) out.row_access = this.rowAccess(dataset);
+    return out;
+  }
+
+  describeOntology() {
+    const names = Object.keys(this.client.grants);
+    const obj = n => this.demo.datasets[n].object || n;
+    return {
+      objects: names.map(n => ({ object: obj(n), dataset: n, description: this.demo.datasets[n].description, row_access: this.rowAccess(n) })),
+      links: names.flatMap(n => this.visibleLinks(n).map(l => ({
+        name: l.name, from: l.source, to: l.target, from_object: obj(l.source), to_object: obj(l.target),
+        joins_on: `${l.source}.${l.source_column} = ${l.target}.${l.target_column}`, description: l.description }))),
+      metrics: names.flatMap(n => this.visibleMetrics(n).map(m => ({ name: m.name, dataset: m.dataset, description: m.description, definition: m.definition }))),
+      how_to_use: "In query, read a linked object's column as <link>.<column> (for example pond.species; links chain, like pond.farm.region). "
+        + 'Use a metric with aggregate: [{"metric": "<name>"}]. Results only cover rows you are entitled to; say so when you report totals.',
     };
   }
 
@@ -71,23 +162,32 @@ export class Gate {
   query(dataset, spec = {}) {
     const allowed = this.allowed(dataset);
     const ds = this.demo.datasets[dataset];
-    const col = name => {
-      if (typeof name !== "string" || !allowed.includes(name)) {
-        throw new QueryError(`Unknown column '${name}'. Call describe_dataset to see the columns you can use.`);
+    const unknown = ref => new QueryError(`Unknown column '${ref}'. Call describe_dataset or describe_ontology to see the columns you can use.`);
+    // A reference is a column ("feed_kg") or a linked column ("pond.species", "pond.farm.region").
+    // Returns {ref, steps (links to follow), column, ds (where the column lives)}.
+    const col = ref => {
+      if (typeof ref !== "string" || !ref) throw unknown(ref);
+      const parts = ref.split("."), column = parts.pop();
+      let here = dataset, grants = allowed;
+      const steps = [];
+      for (const name of parts) {
+        const link = this.visibleLinks(here).find(l => l.name === name);
+        if (!link) throw unknown(ref);
+        steps.push(link);
+        here = link.target; grants = this.client.grants[here];
       }
-      return name;
+      if (!grants.includes(column)) throw unknown(ref);
+      return { ref, steps, column, ds: this.demo.datasets[here] };
     };
-    const value = (v, c) => {
-      if (typeof v === "boolean") return v ? "true" : "false";
-      if (NUMERIC.has(ds.columns[c][0].toLowerCase()) && typeof v === "string") {
-        const n = Number(v);
-        if (v.trim() === "" || Number.isNaN(n)) throw new QueryError(`Column '${c}' is numeric; '${v}' is not a number.`);
-        return n;
+    // Read a reference from a base row, following links like a LEFT JOIN (hidden or missing -> null).
+    const read = (row, c) => {
+      let cur = row;
+      for (const link of c.steps) {
+        const hit = this.lookup(link.target, link.target_column, cur[link.source_column]).find(r => this.visibleRow(link.target, r));
+        if (!hit) return null;
+        cur = hit;
       }
-      if (v !== null && v !== undefined && !["string", "number"].includes(typeof v)) {
-        throw new QueryError(`Filter value for '${c}' must be a string, number or boolean.`);
-      }
-      return v;
+      return cur[c.column] ?? null;
     };
 
     const select = spec.select || [], where = spec.where || [], groupBy = spec.group_by || [];
@@ -103,25 +203,32 @@ export class Gate {
       if (!f || typeof f !== "object") throw new QueryError('Each filter must be an object like {"column": "pond_id", "op": "=", "value": "P1"}.');
       const c = col(f.column), op = f.op === undefined ? "=" : f.op;
       if (!OPS.has(op)) throw new QueryError(`Unknown operator '${op}'. Use one of: ${[...OPS].join(", ")}.`);
-      return [c, op, value(f.value, c)];
+      return [c, op, castValue(f.value, c.column, c.ds)];
     });
-    let rows = ds.rows.filter(r => filters.every(([c, op, x]) => matches(r[c], op, x)));
+    let rows = this.visibleRows(dataset).filter(r => filters.every(([c, op, x]) => matches(read(r, c), op, x)));
 
     let outCols;
     if (groupBy.length || aggregate.length) {
       if (select.length) throw new QueryError("Use 'group_by' and 'aggregate' instead of 'select' when summarizing.");
       const groups = groupBy.map(col);
       const aggs = aggregate.map(a => {
-        if (!a || typeof a !== "object") throw new QueryError('Each aggregate must be an object like {"fn": "avg", "column": "ph"}.');
+        if (!a || typeof a !== "object") throw new QueryError('Each aggregate must be an object like {"fn": "avg", "column": "ph"} or {"metric": "total_feed_kg"}.');
+        if ("metric" in a) {
+          const m = typeof a.metric === "string" ? this.visibleMetrics(dataset).find(x => x.name === a.metric) : null;
+          if (!m) throw new QueryError(`Unknown metric '${a.metric}'. Call describe_ontology to see the metrics you can use.`);
+          const conds = m.where.map(f => [f.column, f.op, castValue(f.value, f.column, ds)]);
+          return { fn: m.fn, column: m.column ? col(m.column) : null, name: m.name,
+                   keep: r => conds.every(([c, op, x]) => matches(r[c], op, x)), metric: true };
+        }
         const fn = String(a.fn || "").toLowerCase();
         if (!FUNCS.includes(fn)) throw new QueryError(`Unknown aggregate '${a.fn}'. Use one of: ${FUNCS.join(", ")}.`);
         if (fn === "count" && [undefined, null, "", "*"].includes(a.column)) return { fn, column: null, name: "count" };
         const c = col(a.column);
-        return { fn, column: c, name: `${fn}_${c}` };
+        return { fn, column: c, name: `${fn}_${c.ref}` };
       });
       const buckets = new Map();
       for (const r of rows) {
-        const key = JSON.stringify(groups.map(g => r[g] ?? null));
+        const key = JSON.stringify(groups.map(g => read(r, g)));
         if (!buckets.has(key)) buckets.set(key, []);
         buckets.get(key).push(r);
       }
@@ -133,10 +240,11 @@ export class Gate {
       });
       rows = keys.map(key => {
         const members = buckets.get(key), out = {};
-        groups.forEach((g, i) => { out[g] = JSON.parse(key)[i]; });
+        groups.forEach((g, i) => { out[g.ref] = JSON.parse(key)[i]; });
         for (const a of aggs) {
-          if (!a.column) { out[a.name] = members.length; continue; }
-          const vals = members.map(m => m[a.column]).filter(v => v !== null && v !== undefined);
+          const kept = a.keep ? members.filter(a.keep) : members;
+          if (!a.column) { out[a.name] = kept.length; continue; }
+          const vals = kept.map(m => read(m, a.column)).filter(v => v !== null && v !== undefined);
           if (a.fn === "count") out[a.name] = vals.length;
           else if (!vals.length) out[a.name] = null;
           else if (a.fn === "sum") out[a.name] = vals.reduce((s, v) => s + v, 0);
@@ -145,10 +253,11 @@ export class Gate {
         }
         return out;
       });
-      outCols = [...groups, ...aggs.map(a => a.name)];
+      outCols = [...groups.map(g => g.ref), ...aggs.map(a => a.name)];
     } else {
-      outCols = select.length ? select.map(col) : [...allowed];
-      rows = rows.map(r => Object.fromEntries(outCols.map(c => [c, r[c] ?? null])));
+      const cols = (select.length ? select : allowed).map(col);
+      outCols = cols.map(c => c.ref);
+      rows = rows.map(r => Object.fromEntries(cols.map(c => [c.ref, read(r, c)])));
     }
 
     if (orderBy) {
@@ -168,6 +277,7 @@ export class Gate {
     try {
       if (tool === "list_datasets") return { result: this.listDatasets() };
       if (tool === "describe_dataset") return { result: this.describeDataset(args.dataset, args.sample_rows ?? 5) };
+      if (tool === "describe_ontology") return { result: this.describeOntology() };
       if (tool === "get_data_quality") return { result: this.getDataQuality(args.dataset) };
       if (tool === "query") {
         const { dataset, ...spec } = args;
@@ -190,9 +300,11 @@ export const TOOLS = [
       dataset: { type: "string", description: "dataset name from list_datasets" },
       sample_rows: { type: "integer", description: "how many example rows to include (0-20)" } },
       required: ["dataset"] } },
+  { name: "describe_ontology", description: "The business objects you can see (Pond, Product, ...), the links between them, and the shared metric definitions. In query, read a linked object's column as <link>.<column>, e.g. pond.species. Prefer a defined metric over computing your own.",
+    parameters: { type: "object", properties: {} } },
   { name: "get_data_quality", description: "How far to trust a dataset: when it was last validated, which checks passed, and how many rows were held back and why. Call before relying on a dataset.",
     parameters: { type: "object", properties: { dataset: { type: "string" } }, required: ["dataset"] } },
-  { name: "query", description: "Read-only question over one dataset, without SQL. Only your granted columns are usable. Filters all must match. Aggregate results are named like min_do_mg_l or count.",
+  { name: "query", description: "Read-only question over one dataset, without SQL. Only your granted columns and rows are usable. Columns of linked objects are written <link>.<column> (see describe_ontology). Filters all must match. Aggregate results are named like min_do_mg_l or count; a metric's result is named after the metric.",
     parameters: { type: "object", properties: {
       dataset: { type: "string" },
       select: { type: "array", items: { type: "string" }, description: "columns to return (omit for all; not with group_by/aggregate)" },
@@ -202,8 +314,8 @@ export const TOOLS = [
         required: ["column", "op", "value"] } },
       group_by: { type: "array", items: { type: "string" } },
       aggregate: { type: "array", items: { type: "object", properties: {
-        fn: { type: "string", enum: FUNCS }, column: { type: "string", description: "omit for count of rows" } },
-        required: ["fn"] } },
+        fn: { type: "string", enum: FUNCS }, column: { type: "string", description: "omit for count of rows" },
+        metric: { type: "string", description: "name of a metric from describe_ontology, instead of fn/column" } } } },
       order_by: { type: "object", properties: { column: { type: "string" }, desc: { type: "boolean" } }, required: ["column"] },
       limit: { type: "integer", description: "1-100, default 50" } },
       required: ["dataset"] } },

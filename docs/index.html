@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="datagate-agent-url" content="https://datagate-demo-agent.yannie00333.workers.dev">
 <title>datagate: each agent sees only its client's share of the data</title>
-<meta name="description" content="An open-source MCP server that gives each client's AI agent only the datasets and columns it is entitled to, plus evidence of how far to trust them.">
+<meta name="description" content="An open-source MCP server that gives each client's AI agent only the datasets, columns and rows it is entitled to, plus evidence of how far to trust them.">
 <style>
   @font-face { font-family: "Archivo Black"; src: url("fonts/ArchivoBlack-Regular.ttf") format("truetype"); font-display: swap; }
   @font-face { font-family: "DM Sans"; src: url("fonts/DMSans.ttf") format("truetype"); font-weight: 100 1000; font-display: swap; }
@@ -173,7 +173,7 @@
   <div class="wrap hero">
     <h1>Each agent sees only its client's share.</h1>
     <p class="lede">datagate is an open-source MCP server for data teams. Clients' AI agents read your data directly,
-      but only the datasets and columns that client is entitled to, along with proof of how fresh and clean it is.</p>
+      but only the datasets, columns and rows that client is entitled to, along with proof of how fresh and clean it is.</p>
 
     <div class="gate" aria-labelledby="gate-title">
       <div class="gate-head">
@@ -229,7 +229,8 @@
       <ol class="flow">
         <li><h3>Prepare</h3><p>A pipeline cleans and checks the data and writes a run report. The demo uses
           <a href="https://yang00333.github.io/data-to-ai-foundations">Data-to-AI Foundations</a> runs for a fish farm and a semiconductor test floor.</p></li>
-        <li><h3>Grant</h3><p>One YAML catalog lists the datasets, what each column means, and which columns each client may see.
+        <li><h3>Grant</h3><p>One YAML catalog lists the datasets and what each column means, how the business objects link
+          (a reading belongs to a pond, a pond to a farm), shared metric definitions, and which columns and rows each client may see.
           Each client gets its own key.</p></li>
         <li><h3>Serve</h3><p>Any MCP agent (Claude, ChatGPT, Gemini, your own) connects with that key. datagate checks every request
           and builds every query itself.</p></li>
@@ -239,13 +240,14 @@
 
   <section id="tools">
     <div class="wrap">
-      <h2>Four tools, nothing more</h2>
-      <p class="sub">Agents never send SQL. They pick from these, and datagate checks each column against the client's grants.</p>
+      <h2>Five tools, nothing more</h2>
+      <p class="sub">Agents never send SQL. They pick from these, and datagate checks each column and row against the client's grants.</p>
       <dl class="tools">
         <div><dt>list_datasets()</dt><dd>The datasets this client can use, with how often they update.</dd></div>
         <div><dt>describe_dataset(dataset)</dt><dd>The client's columns with their meanings, row count and sample rows. Withheld columns are not mentioned.</dd></div>
+        <div><dt>describe_ontology()</dt><dd>The business objects this client can see, how they link, and the metrics defined once for everyone.</dd></div>
         <div><dt>get_data_quality(dataset)</dt><dd>When the data was validated, which checks passed, and which rows were held back and why.</dd></div>
-        <div><dt>query(dataset, where, group_by, aggregate)</dt><dd>Filters and totals over granted columns only, up to 100 rows.</dd></div>
+        <div><dt>query(dataset, where, group_by, aggregate)</dt><dd>Filters and totals over granted columns and rows only, up to 100 rows. Linked columns like <code>product.product_family</code> and shared metrics work here too.</dd></div>
       </dl>
     </div>
   </section>
@@ -284,13 +286,13 @@ const CLIENTS = {
     ask: ["Can I trust this pond data?", "When was dissolved oxygen lowest, and how low?", "How much feed was given in total?"] },
   feed_partner:       { label: "Feed supplier",      domain: "Fish farm",  dataset: "pond_conditions",
     who: "an outside feed supplier",
-    ask: ["How much feed was given in total?", "What was the highest water temperature?", "What were the oxygen levels?"] },
+    ask: ["How much feed was given in total?", "Which farm owns this pond?", "What were the oxygen levels?"] },
   test_ops:           { label: "Test team",          domain: "Chip test floor", dataset: "test_capacity_plan",
     who: "the fab's test-operations team",
-    ask: ["Can I trust the test plan data?", "Which days was PA-100 short of tester hours?", "Which product has the worst material coverage?"] },
+    ask: ["Can I trust the test plan data?", "Which days was PA-100 short of tester hours?", "Which product family is short of tester hours most often?"] },
   materials_supplier: { label: "Materials supplier", domain: "Chip test floor", dataset: "test_capacity_plan",
     who: "an outside materials supplier",
-    ask: ["Which products risk a material shortage?", "How many units does PB-220 need in total?", "How many tester hours are available?"] },
+    ask: ["Which of my products risk a material shortage?", "How many units does PC-310 need?", "How many tester hours are available?"] },
 };
 let client = "pond_ops";
 let history = [];
@@ -338,7 +340,7 @@ function renderStrip(animateOnly) {
 
 function renderAgent() {
   const c = CLIENTS[client];
-  $("agent-sub").textContent = `The agent is working for ${c.who}. It can only reach data through datagate's four tools, with this client's key.`;
+  $("agent-sub").textContent = `The agent is working for ${c.who}. It can only reach data through datagate's five tools, with this client's key.`;
   $("chat-title").textContent = `Ask as the ${c.label.toLowerCase()}`;
   const asks = $("asks"); asks.innerHTML = "";
   for (const q of c.ask) { const b = el("button", null, q); b.onclick = () => ask(q); asks.appendChild(b); }
@@ -402,7 +404,7 @@ async function ask(text) {
 function renderRaw() {
   const own = CLIENTS[client].dataset;
   const other = own === "pond_conditions" ? "test_capacity_plan" : "pond_conditions";
-  const calls = [["list_datasets", {}], ["describe_dataset", { dataset: own, sample_rows: 2 }],
+  const calls = [["list_datasets", {}], ["describe_dataset", { dataset: own, sample_rows: 2 }], ["describe_ontology", {}],
                  ["get_data_quality", { dataset: own }], ["describe_dataset", { dataset: other, sample_rows: 2 }]];
   const box = $("rawbtns"); box.innerHTML = ""; $("rawout").innerHTML = "";
   for (const [tool, args] of calls) {

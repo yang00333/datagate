@@ -28,17 +28,30 @@ def main() -> None:
         datasets[name] = {
             "description": ds.description,
             "freshness": ds.freshness,
+            "object": ds.object,
             "columns": {c["name"]: [c["type"], c["description"]] for c in full["columns"]},
             "rows": [{c: r[c] for c in ds.columns} for r in rows],
-            "quality": gate.get_data_quality(name),
+            "quality": gate.get_data_quality(name) if ds.quality else None,
         }
     clients = {
-        f"demo_{name}_key": {"name": name, "grants": {ds: list(cols) for ds, cols in c.entitlements.items()}}
+        f"demo_{name}_key": {
+            "name": name,
+            "grants": {ds: list(cols) for ds, cols in c.entitlements.items()},
+            "rows": {ds: [{"via": list(r.via), "column": r.column, "op": r.op, "value": r.value} for r in rules]
+                     for ds, rules in c.row_rules.items()},
+        }
         for name, c in catalog.clients.items()
     }
+    links = [{"name": l.name, "source": l.source, "source_column": l.source_column, "target": l.target,
+              "target_column": l.target_column, "description": l.description}
+             for by_name in catalog.links.values() for l in by_name.values()]
+    metrics = {m.name: {"dataset": m.dataset, "fn": m.fn, "column": m.column, "description": m.description,
+                        "where": [{"column": f.column, "op": f.op, "value": f.value} for f in m.where],
+                        "definition": m.definition()}
+               for m in catalog.metrics.values()}
     backend.close()
     out = ROOT / "docs/demo-data.json"
-    out.write_text(json.dumps({"datasets": datasets, "clients": clients}, separators=(",", ":")) + "\n")
+    out.write_text(json.dumps({"datasets": datasets, "clients": clients, "links": links, "metrics": metrics}, separators=(",", ":")) + "\n")
     print(f"wrote {out}")
 
 
