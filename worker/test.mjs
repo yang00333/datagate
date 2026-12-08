@@ -134,3 +134,40 @@ const req = (body, origin = "https://yang00333.github.io") => new Request("https
 }
 
 console.log("worker tests passed");
+
+// Monitoring: a Gemini call that never answers is cut off, logged, and reported (no endless wait).
+{
+  const hang = (url, init) => new Promise((_, reject) =>
+    init.signal.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError"))));
+  const env = { GEMINI_API_KEY: "k", MODEL: "m1", FALLBACK_MODELS: "m2", CALL_TIMEOUT_MS: "150", RUN_DEADLINE_MS: "1000" };
+  const t0 = Date.now();
+  await assert.rejects(runAgent(env, "test_ops", [{ role: "user", text: "hi" }], hang), e => {
+    assert.equal(e.kind, "timeout");
+    return true;
+  });
+  assert.ok(Date.now() - t0 < 1500, "gave up quickly");
+
+  // Through the HTTP handler: 502 with the per-call log attached.
+  const req = new Request("https://w/chat", { method: "POST", headers: { Origin: "https://yang00333.github.io", "content-type": "application/json" },
+    body: JSON.stringify({ client: "test_ops", messages: [{ role: "user", text: "hi" }] }) });
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = hang;
+  try {
+    const res = await worker.fetch(req, env);
+    const body = await res.json();
+    assert.equal(res.status, 502);
+    assert.equal(body.problem, "timeout");
+    assert.equal(body.meta.calls.length, 2);                 // m1 timed out, then m2 timed out
+    assert.deepEqual(body.meta.calls.map(c => c.model), ["m1", "m2"]);
+    assert.ok(body.meta.calls.every(c => c.kind === "timeout" && c.ms >= 100));
+  } finally { globalThis.fetch = realFetch; }
+
+  // Successful runs carry timings per call.
+  const ok = async () => new Response(JSON.stringify({ candidates: [{ content: { role: "model", parts: [{ text: "Done." }] }, finishReason: "STOP" }],
+    usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 2 } }));
+  const out = await runAgent(env, "test_ops", [{ role: "user", text: "hi" }], ok);
+  assert.equal(out.meta.calls.length, 1);
+  assert.equal(out.meta.calls[0].tokens.in, 10);
+  assert.ok(typeof out.meta.total_ms === "number" && out.meta.rid);
+  console.log("monitoring tests passed");
+}

@@ -11,6 +11,19 @@ const MAX_MESSAGES = 12;     // conversation turns kept
 const MAX_CHARS = 600;       // per visitor message
 const MAX_STEPS = 8;         // model calls per question (the last one must answer in text)
 const MAX_OUTPUT_TOKENS = 4096; // thinking models spend part of this on reasoning; too low gives empty answers
+const CALL_TIMEOUT_MS = 25000;  // one Gemini call that takes longer than this is cut off
+const RUN_DEADLINE_MS = 70000;  // a whole question gives up here, before the page's 90 s limit
+
+// Monitoring: every Gemini call and every finished request becomes one JSON log line.
+// See them live with `npx wrangler tail`, or in the Cloudflare dashboard under Workers Logs.
+function newRun(extra = {}) {
+  return { rid: crypto.randomUUID().slice(0, 8), started: Date.now(), calls: [], ...extra };
+}
+function logEvent(run, evt) {
+  const line = { evt: evt.evt, rid: run.rid, t_ms: Date.now() - run.started, ...evt };
+  if (evt.evt === "gemini_call") run.calls.push(line);
+  console.log(JSON.stringify(line));
+}
 
 const CLIENTS = Object.fromEntries(Object.entries(demo.clients).map(([key, c]) => [c.name, key]));
 
@@ -77,16 +90,34 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 async function callGemini(env, client, contents, fetchImpl, opts = {}) {
   let last;
+  const run = opts.run || newRun();
   // Once a model has answered in this conversation, keep using it: switching models mid-run
   // breaks the hidden reasoning state (thought signatures) that is sent back each turn.
   const chain = opts.pinned ? [opts.pinned] : modelChain(env);
   for (const model of chain) {
     for (let attempt = 0; attempt < 2; attempt++) {
+      const left = run.started + (Number(env.RUN_DEADLINE_MS) || RUN_DEADLINE_MS) - Date.now();
+      if (left < 200) {
+        const err = new Error("out of time");
+        err.kind = "deadline"; err.status = null;
+        err.detail = `Gave up after ${Math.round((Date.now() - run.started) / 1000)} s (the slow part is in the Gemini calls listed in the log).`;
+        throw err;
+      }
+      const t0 = Date.now();
+      const base = { evt: "gemini_call", step: opts.step ?? null, model, attempt: attempt + 1, final: !!opts.final };
       try {
-        return { data: await callModel(env, model, client, contents, fetchImpl, opts), model };
+        const data = await callModel(env, model, client, contents, fetchImpl, { ...opts, timeoutMs: Math.min(Number(env.CALL_TIMEOUT_MS) || CALL_TIMEOUT_MS, left) });
+        const cand = data.candidates?.[0];
+        const u = data.usageMetadata || {};
+        logEvent(run, { ...base, ok: true, status: 200, ms: Date.now() - t0, finish: cand?.finishReason || null,
+          tools: (cand?.content?.parts || []).filter(p => p.functionCall).map(p => p.functionCall.name),
+          tokens: { in: u.promptTokenCount ?? null, out: u.candidatesTokenCount ?? null, thinking: u.thoughtsTokenCount ?? null } });
+        return { data, model };
       } catch (e) {
+        logEvent(run, { ...base, ok: false, status: e.status ?? null, ms: Date.now() - t0, kind: e.kind || "error", detail: (e.detail || String(e.message || e)).slice(0, 160) });
         last = e;
         if (e.status === 404) break;                 // this model doesn't exist for the key: try the next one
+        if (e.kind === "timeout") break;            // a hung model won't be faster on a second try: next model
         if (!RETRYABLE.has(e.status)) throw e;       // location, bad key, bad request: retrying won't help
         if (attempt === 0) await sleep(opts.pinned ? 1500 : 800);
       }
@@ -96,8 +127,27 @@ async function callGemini(env, client, contents, fetchImpl, opts = {}) {
 }
 
 async function callModel(env, model, client, contents, fetchImpl, opts = {}) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), opts.timeoutMs || CALL_TIMEOUT_MS);
+  try {
+    return await callModelOnce(env, model, client, contents, fetchImpl, opts, ctrl.signal);
+  } catch (e) {
+    if (ctrl.signal.aborted && !e.kind) {
+      const err = new Error("model call timed out");
+      err.kind = "timeout"; err.status = null;
+      err.detail = `No reply from ${model} within ${Math.round((opts.timeoutMs || CALL_TIMEOUT_MS) / 1000)} s.`;
+      throw err;
+    }
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function callModelOnce(env, model, client, contents, fetchImpl, opts, signal) {
   const res = await fetchImpl(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
     method: "POST",
+    signal,
     headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY },
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: systemPrompt(client) }] },
@@ -133,25 +183,27 @@ const FAILURES = {
   model_not_found: "The configured Gemini model wasn't found. The owner needs to update MODEL.",
   bad_key: "The Gemini API key was rejected. The owner needs to check GEMINI_API_KEY.",
   model_error: "Gemini returned an error. Please try again shortly.",
+  timeout: "Gemini took too long to reply. Please try again shortly.",
+  deadline: "This question took too long (Gemini was slow). Please try again or ask something simpler.",
 };
 
-export async function runAgent(env, client, messages, fetchImpl = fetch) {
+export async function runAgent(env, client, messages, fetchImpl = fetch, run = newRun()) {
   const gate = new Gate(demo, CLIENTS[client]);
   const contents = messages.map(m => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.text }] }));
   const trace = [];
   let pinned = null, finishReason = null;
   for (let step = 0; step < MAX_STEPS; step++) {
     const final = step === MAX_STEPS - 1;
-    const { data, model } = await callGemini(env, client, contents, fetchImpl, { pinned, final });
+    const { data, model } = await callGemini(env, client, contents, fetchImpl, { pinned, final, step: step + 1, run });
     pinned = model;
     const cand = data.candidates?.[0];
     finishReason = cand?.finishReason || null;
     const content = cand?.content;
-    const meta = () => ({ model: pinned, steps: step + 1, finish_reason: finishReason });
+    const meta = () => ({ model: pinned, steps: step + 1, finish_reason: finishReason, rid: run.rid, total_ms: Date.now() - run.started, calls: run.calls });
     if (!content?.parts?.length) {
       if (final) return { answer: "Sorry, I couldn't produce an answer. Please try rephrasing.", trace, meta: meta() };
       // Empty turn (e.g. all output spent on reasoning): ask once more with tools off.
-      const retry = await callGemini(env, client, contents, fetchImpl, { pinned, final: true });
+      const retry = await callGemini(env, client, contents, fetchImpl, { pinned, final: true, step: step + 1, run });
       const parts = retry.data.candidates?.[0]?.content?.parts || [];
       finishReason = retry.data.candidates?.[0]?.finishReason || finishReason;
       const text = parts.filter(p => p.text && !p.thought).map(p => p.text).join("").trim();
@@ -173,7 +225,7 @@ export async function runAgent(env, client, messages, fetchImpl = fetch) {
     }
     contents.push({ role: "user", parts: responses });
   }
-  return { answer: "That took more steps than this demo allows. Try a more specific question.", trace, meta: { model: pinned, steps: MAX_STEPS, finish_reason: finishReason } };
+  return { answer: "That took more steps than this demo allows. Try a more specific question.", trace, meta: { model: pinned, steps: MAX_STEPS, finish_reason: finishReason, rid: run.rid, total_ms: Date.now() - run.started, calls: run.calls } };
 }
 
 export default {
@@ -189,22 +241,26 @@ export default {
           const { success } = await env.LIMITER.limit({ key: "health-agent" });
           if (!success) return json({ ok: false, problem: "rate_limited_check", ...where }, 200, cors || {});
         }
+        const run = newRun({ kind: "health_agent" });
         try {
-          const out = await runAgent(env, "test_ops", [{ role: "user", text: "Which days was PA-100 short of tester hours?" }]);
+          const out = await runAgent(env, "test_ops", [{ role: "user", text: "Which days was PA-100 short of tester hours?" }], fetch, run);
+          logEvent(run, { evt: "request_done", path: "health_agent", ok: true, ...where });
           return json({ ok: true, answer: out.answer, tools: out.trace.map(t => t.tool + (t.error ? " (refused)" : "")), meta: out.meta, ...where }, 200, cors || {});
         } catch (e) {
-          return json({ ok: false, problem: e.kind || "error", status: e.status || null, detail: e.detail || String(e.message || e).slice(0, 240), ...where }, 200, cors || {});
+          logEvent(run, { evt: "request_done", path: "health_agent", ok: false, problem: e.kind || "error", ...where });
+          return json({ ok: false, problem: e.kind || "error", status: e.status || null, detail: e.detail || String(e.message || e).slice(0, 240), rid: run.rid, total_ms: Date.now() - run.started, calls: run.calls, ...where }, 200, cors || {});
         }
       }
-      if (url.searchParams.get("model") !== "1") return json({ ok: true }, 200, cors || {});
+      if (url.searchParams.get("model") !== "1") return json({ ok: true, ...where }, 200, cors || {});
       // Deep check: one tiny Gemini call, to see whether the model answers from where this Worker runs.
       if (!env.GEMINI_API_KEY) return json({ ok: false, problem: "no_key", ...where }, 503, cors || {});
+      const run = newRun({ kind: "health_model" });
       try {
-        await callGemini(env, "health_check", [{ role: "user", parts: [{ text: "Reply with OK." }] }], fetch);
-        return json({ ok: true, models: modelChain(env), ...where }, 200, cors || {});
+        await callGemini(env, "health_check", [{ role: "user", parts: [{ text: "Reply with OK." }] }], fetch, { run });
+        return json({ ok: true, models: modelChain(env), total_ms: Date.now() - run.started, calls: run.calls, ...where }, 200, cors || {});
       } catch (e) {
         // 200 so any browser or fetch tool can read the diagnosis
-        return json({ ok: false, problem: e.kind || "error", status: e.status || null, detail: e.detail || String(e.message || e).slice(0, 240), ...where }, 200, cors || {});
+        return json({ ok: false, problem: e.kind || "error", status: e.status || null, detail: e.detail || String(e.message || e).slice(0, 240), total_ms: Date.now() - run.started, calls: run.calls, ...where }, 200, cors || {});
       }
     }
     if (!cors) return json({ error: "Origin not allowed." }, 403, {});
@@ -222,11 +278,16 @@ export default {
     const problem = validate(body);
     if (problem) return json({ error: problem }, 400, cors);
 
+    const where = { colo: request.cf?.colo || null, country: request.cf?.country || null };
+    const run = newRun();
     try {
-      return json(await runAgent(env, body.client, body.messages), 200, cors);
+      const out = await runAgent(env, body.client, body.messages, fetch, run);
+      logEvent(run, { evt: "request_done", path: "chat", ok: true, client: body.client, steps: out.meta.steps, tools: out.trace.length, ...where });
+      return json(out, 200, cors);
     } catch (e) {
-      console.error(e);
-      return json({ error: FAILURES[e.kind] || "The demo agent is busy right now. Please try again shortly.", problem: e.kind || "error", status: e.status || null, detail: e.detail || null }, 502, cors);
+      logEvent(run, { evt: "request_done", path: "chat", ok: false, client: body.client, problem: e.kind || "error", status: e.status || null, ...where });
+      return json({ error: FAILURES[e.kind] || "The demo agent is busy right now. Please try again shortly.", problem: e.kind || "error", status: e.status || null, detail: e.detail || null,
+        meta: { rid: run.rid, total_ms: Date.now() - run.started, calls: run.calls } }, 502, cors);
     }
   },
 };

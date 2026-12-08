@@ -126,6 +126,8 @@ const PROBLEMS = {
   model_not_found: "配置的 Gemini 模型不存在。",
   bad_key: "Gemini API 密钥无效。",
   model_error: "Gemini 返回了错误，请稍后再试。",
+  timeout: "Gemini 太久没有回应，请稍后再试。",
+  deadline: "这个问题耗时太长（Gemini 较慢），请重试或换个简单点的问题。",
 };
 '''
 
@@ -147,9 +149,11 @@ JS = [
      '"90 秒内没有收到 agent 服务器的回复。部分网络（例如中国大陆）可能无法访问该服务器，你仍然可以使用下方的“自己调用这些工具”。"'),
     ('"Couldn\'t reach the agent server. Some networks (for example in mainland China) block it; you can still use \\u201cCall the tools yourself\\u201d below."',
      '"无法连接 agent 服务器。部分网络（例如中国大陆）可能无法访问该服务器，你仍然可以使用下方的“自己调用这些工具”。"'),
-    ('''throw new Error((data.error || "The agent couldn't answer. Try again in a moment.") + (data.detail ? `\\n\\nDetails: ${data.status || ""} ${data.detail}` : ""));''',
-     '''throw new Error((PROBLEMS[data.problem] || data.error || "agent 暂时无法回答，请稍后再试。") + (data.detail ? `\\n\\n详情：${data.status || ""} ${data.detail}` : ""));'''),
+    ('''throw new Error((data.error || "The agent couldn't answer. Try again in a moment.") + (data.detail ? `\\n\\nDetails: ${data.status || ""} ${data.detail}` : "") + (data.meta?.rid ? `\\nLog id: ${data.meta.rid}` : ""));''',
+     '''throw new Error((PROBLEMS[data.problem] || data.error || "agent 暂时无法回答，请稍后再试。") + (data.detail ? `\\n\\n详情：${data.status || ""} ${data.detail}` : "") + (data.meta?.rid ? `\\n日志编号：${data.meta.rid}` : ""));'''),
     ('`${data.meta.model} · ${data.meta.steps} step(s)`', '`${data.meta.model} · ${data.meta.steps} 步`'),
+    ('` · ${(data.meta.total_ms / 1000).toFixed(1)} s · log ${data.meta.rid}`', '` · ${(data.meta.total_ms / 1000).toFixed(1)} 秒 · 日志 ${data.meta.rid}`'),
+    ('el("a", null, "Run the agent monitor to see where it got stuck");\n    mon.href = "monitor.html";', 'el("a", null, "打开 agent 监控，看看卡在哪一步");\n    mon.href = "../monitor.html";'),
     ('e.message || "The agent couldn\'t be reached. Try again in a moment."', 'e.message || "无法连接 agent，请稍后再试。"'),
 ]
 

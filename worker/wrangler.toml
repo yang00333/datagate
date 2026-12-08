@@ -5,6 +5,11 @@ compatibility_date = "2026-11-01"
 # Run the Worker next to a US cloud region instead of the data center nearest each visitor.
 # Without this, visitors from mainland China are served from Hong Kong, and Gemini rejects
 # requests from there with 400 "User location is not supported for the API use".
+# Keep the JSON log lines (one per Gemini call, one per request) so they can be searched later
+# in the dashboard: Workers & Pages > datagate-demo-agent > Logs.
+[observability]
+enabled = true
+
 [placement]
 region = "gcp:us-east4"
 

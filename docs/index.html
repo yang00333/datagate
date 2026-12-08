@@ -387,15 +387,19 @@ async function ask(text) {
     } finally { clearTimeout(timer); }
     const data = await res.json();
     wait.remove();
-    if (!res.ok) throw new Error((data.error || "The agent couldn't answer. Try again in a moment.") + (data.detail ? `\n\nDetails: ${data.status || ""} ${data.detail}` : ""));
+    if (!res.ok) throw new Error((data.error || "The agent couldn't answer. Try again in a moment.") + (data.detail ? `\n\nDetails: ${data.status || ""} ${data.detail}` : "") + (data.meta?.rid ? `\nLog id: ${data.meta.rid}` : ""));
     const bubble = el("div", "bubble agent", data.answer);
-    if (data.meta?.model) bubble.title = `${data.meta.model} · ${data.meta.steps} step(s)`;
+    if (data.meta?.model) bubble.title = `${data.meta.model} · ${data.meta.steps} step(s)` + (data.meta.total_ms ? ` · ${(data.meta.total_ms / 1000).toFixed(1)} s · log ${data.meta.rid}` : "");
     chat.appendChild(bubble);
     history.push({ role: "assistant", text: data.answer });
     showTrace(data.trace);
   } catch (e) {
     wait.remove(); history.pop();
-    chat.appendChild(el("div", "bubble agent err", e.message || "The agent couldn't be reached. Try again in a moment."));
+    const err = el("div", "bubble agent err", e.message || "The agent couldn't be reached. Try again in a moment.");
+    const mon = el("a", null, "Run the agent monitor to see where it got stuck");
+    mon.href = "monitor.html";
+    err.append(document.createElement("br"), mon);
+    chat.appendChild(err);
   } finally { busy = false; $("ask-btn").disabled = false; }
 }
 
