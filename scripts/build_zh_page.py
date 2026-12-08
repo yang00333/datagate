@@ -90,7 +90,7 @@ HTML = [
         “测试产能计划可信吗？哪些天测试机时不够？”</p>'''),
     ('''<p>Built by <strong>Yang Chen</strong>, founding engineer of a data-delivery platform that served 30+ PB across 36,000 datasets
       to hundreds of analysts and clients. datagate brings the same idea, one catalog with per-client grants, to AI agents.</p>''',
-     '''<p>作者 <strong>陈扬</strong>，曾作为 founding engineer 搭建数据交付平台，服务 30PB 以上、36,000 个数据集，
+     '''<p>作者 <strong>Yang Chen</strong>，曾作为 founding engineer 搭建数据交付平台，服务 30PB 以上、36,000 个数据集，
       覆盖数百名分析师和客户。datagate 把同样的思路（一个目录、按客户授权）带给 AI agent。</p>'''),
     ("&nbsp; MIT licensed</p>", "&nbsp; MIT 开源许可</p>"),
     ('import { Gate } from "./gate.js";', 'import { Gate } from "../gate.js";'),
