@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+import threading
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -25,11 +26,14 @@ class SQLiteBackend:
     def __init__(self, path: Path):
         # mode=ro opens the file read-only; it fails if the file does not exist
         self._conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, check_same_thread=False)
+        self._lock = threading.Lock()
 
     def _fetch(self, sql: str, params: list[Any] | None = None) -> tuple[list[str], list[tuple]]:
-        cur = self._conn.execute(sql, params or [])
-        names = [d[0] for d in cur.description]
-        return names, cur.fetchall()
+        # one connection is shared by all clients of an HTTP server; queries take turns
+        with self._lock:
+            cur = self._conn.execute(sql, params or [])
+            names = [d[0] for d in cur.description]
+            return names, cur.fetchall()
 
     def sample(self, table, columns, limit):
         cols = ", ".join(quote_ident(c) for c in columns)
@@ -55,11 +59,14 @@ class DuckDBBackend:
         except ImportError as exc:  # pragma: no cover - depends on environment
             raise RuntimeError("DuckDB backend needs: pip install 'datagate[duckdb]'") from exc
         self._conn = duckdb.connect(str(path), read_only=True)
+        self._lock = threading.Lock()
 
     def _fetch(self, sql: str, params: list[Any] | None = None) -> tuple[list[str], list[tuple]]:
-        cur = self._conn.execute(sql, params or [])
-        names = [d[0] for d in cur.description]
-        return names, cur.fetchall()
+        # one connection is shared by all clients of an HTTP server; queries take turns
+        with self._lock:
+            cur = self._conn.execute(sql, params or [])
+            names = [d[0] for d in cur.description]
+            return names, cur.fetchall()
 
     def sample(self, table, columns, limit):
         cols = ", ".join(quote_ident(c) for c in columns)

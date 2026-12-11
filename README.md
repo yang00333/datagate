@@ -59,6 +59,31 @@ Then ask: *"Can I trust the test capacity plan? Which days are we short of teste
 Try `demo_materials_supplier_key` to see a client that can't see tester capacity, or
 `demo_feed_partner_key` / `demo_pond_ops_key` for the agriculture side.
 
+## Serve many clients over HTTP (remote MCP)
+
+One process can serve every client in the catalog. Each request sends the client's key, and the key
+decides what that request can see:
+
+```bash
+datagate serve --http --catalog examples/catalog.yaml --port 8000 --audit-log audit.jsonl
+# MCP endpoint: http://127.0.0.1:8000/mcp     health check: /health
+```
+
+Clients connect with `Authorization: Bearer <their key>`. For example, in an MCP client that accepts
+headers (Cursor's `mcp.json`, Claude Code's `--header` option):
+
+```json
+{"mcpServers": {"datagate": {"url": "https://data.example.com/mcp",
+                              "headers": {"Authorization": "Bearer dg_..."}}}}
+```
+
+- Missing or unknown keys get `401` before any MCP code runs.
+- Behind a public host name, pass `--host 0.0.0.0 --allowed-host data.example.com` and put it behind HTTPS
+  (a reverse proxy or a platform that terminates TLS). Requests with any other `Host` header are refused.
+- `--audit-log` (also works with stdio) appends one JSON line per tool call: time, client, tool, arguments,
+  success or the error, rows returned, and milliseconds. It's the record of who asked what, and the basis
+  for usage reports.
+
 ## The catalog
 
 ```yaml
@@ -171,10 +196,10 @@ What agents get:
 - [x] Time grouping (hour/day/week/month/year), `in` / `between` / `contains` / `is_null` filters, `having`
 - [ ] Column tags (`public`, `sensitive`) and grants by tag
 - [ ] Masking rules for sensitive columns
-- [ ] Query log per client (who asked what, when), the basis for usage reporting and billing
+- [x] Query log per client (who asked what, when): `--audit-log`
+- [x] Streamable HTTP transport: one server, many clients by API key
 - [ ] Generate `catalog.yaml` straight from a Data-to-AI Foundations run
 - [ ] `get_usage` tool
-- [ ] Streamable HTTP transport: one server, many clients by API key
 - [ ] Parquet/S3 sources, Snowflake and Databricks backends
 
 ## Development

@@ -1,12 +1,18 @@
 """MCP server: exposes the Gate's methods as agent tools.
 
-v1 runs over stdio: each agent launches its own server process with its own API key,
-so one process == one client. Multi-client HTTP serving comes later.
+Over stdio each agent launches its own server process with its own API key, so one process is
+one client. datagate/http.py serves many clients from one process over Streamable HTTP, with
+one of these servers per client.
 """
 
 from __future__ import annotations
 
-from typing import Any
+import json
+import threading
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
@@ -39,8 +45,62 @@ def build_gate(catalog: Catalog, api_key: str | None) -> Gate:
     return Gate(catalog, client, open_backend(catalog.backend))
 
 
-def build_server(gate: Gate) -> MCPServer:
+class AuditLog:
+    """Append one JSON line per tool call: who asked what, when, and what came back."""
+
+    def __init__(self, path: str | Path):
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.Lock()
+
+    def __call__(self, record: dict[str, Any]) -> None:
+        line = json.dumps(record, default=str, ensure_ascii=False)
+        with self._lock, self.path.open("a", encoding="utf-8") as f:
+            f.write(line + "\n")
+
+
+class _AuditedGate:
+    """Wraps a Gate so every tool call is recorded, including refusals."""
+
+    TOOLS = ("list_datasets", "describe_dataset", "describe_ontology", "get_data_quality", "query")
+
+    def __init__(self, gate: Gate, audit: Callable[[dict[str, Any]], None]):
+        self._gate, self._audit = gate, audit
+
+    def __getattr__(self, name: str) -> Any:
+        target = getattr(self._gate, name)
+        if name not in self.TOOLS:
+            return target
+
+        def call(*args: Any, **kwargs: Any) -> Any:
+            started = time.perf_counter()
+            record: dict[str, Any] = {"ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                                      "client": self._gate.client.name, "tool": name}
+            if args:
+                record["dataset"] = args[0]
+            if len(args) > 1:
+                record["sample_rows"] = args[1]
+            if kwargs:
+                record["args"] = kwargs
+            try:
+                result = target(*args, **kwargs)
+            except Exception as exc:
+                record.update(ok=False, error=str(exc), ms=round((time.perf_counter() - started) * 1000, 1))
+                self._audit(record)
+                raise
+            record.update(ok=True, ms=round((time.perf_counter() - started) * 1000, 1))
+            if name == "query":
+                record.update(rows=result["row_count"], truncated=result["truncated"])
+            self._audit(record)
+            return result
+
+        return call
+
+
+def build_server(gate: Gate, audit: Callable[[dict[str, Any]], None] | None = None) -> MCPServer:
     server = MCPServer(name="datagate", instructions=INSTRUCTIONS)
+    if audit is not None:
+        gate = _AuditedGate(gate, audit)  # type: ignore[assignment]
 
     @server.tool()
     def list_datasets() -> list[dict[str, Any]]:
