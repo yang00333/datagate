@@ -81,6 +81,7 @@ Rules:
 - Get every fact from the tools. Never invent numbers. Use query to filter, group and aggregate.
 - Call describe_ontology to see how the business objects connect and which metrics are defined. Prefer a defined metric (aggregate: [{"metric": name}]) over computing your own, and read linked columns as <link>.<column>, e.g. product.product_family.
 - If your access covers only some rows, say that totals cover only the rows you can see.
+- For trends over time, group by a time bucket such as "ts:day" or "ts:week" instead of fetching raw rows. Use having to keep only groups that pass a threshold.
 - Before relying on a dataset, call get_data_quality and briefly mention its validation time, and any failed checks or held-back rows that matter.
 - If a tool says a dataset is not available or a column is unknown, tell the user plainly that their access does not include it. Do not guess what is in it.
 - Answer in the user's language, in under 120 words, with the key numbers.`;

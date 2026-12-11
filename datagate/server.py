@@ -87,6 +87,7 @@ def build_server(gate: Gate) -> MCPServer:
         where: list[dict[str, Any]] | None = None,
         group_by: list[str] | None = None,
         aggregate: list[dict[str, Any]] | None = None,
+        having: list[dict[str, Any]] | None = None,
         order_by: dict[str, Any] | None = None,
         limit: int = 50,
     ) -> dict[str, Any]:
@@ -97,16 +98,20 @@ def build_server(gate: Gate) -> MCPServer:
             dataset: dataset name from list_datasets
             select: columns to return (omit for all; not used with group_by/aggregate)
             where: filters, all must match, e.g. [{"column": "pond_id", "op": "=", "value": "P1"}].
-                Operators: = != > >= < <=
-            group_by: columns to group by, e.g. ["pond_id"] or ["product.product_family"]
+                Operators: = != > >= < <=, in / not_in (value is a list), between (value is [low, high]),
+                contains (text columns), is_null (value true or false)
+            group_by: columns to group by, e.g. ["pond_id"] or ["product.product_family"]. Group a date or
+                timestamp by time with "column:bucket", e.g. "ts:day" (hour, day, week, month, year); the result
+                column is named like "ts_day"
             aggregate: e.g. [{"fn": "min", "column": "do_mg_l"}, {"fn": "count"}, {"metric": "total_feed_kg"}].
                 fn is count, sum, avg, min or max; results are named like "min_do_mg_l" or "count";
                 a metric's result is named after the metric
+            having: filters on aggregate results, e.g. [{"column": "count", "op": ">", "value": 3}]
             order_by: e.g. {"column": "min_do_mg_l", "desc": false}
             limit: max rows to return (1-100, default 50)
         """
         spec = {"select": select, "where": where, "group_by": group_by,
-                "aggregate": aggregate, "order_by": order_by, "limit": limit}
+                "aggregate": aggregate, "having": having, "order_by": order_by, "limit": limit}
         try:
             return gate.query(dataset, **{k: v for k, v in spec.items() if v is not None})
         except (NotFound, QueryError) as exc:

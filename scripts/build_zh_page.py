@@ -83,7 +83,7 @@ HTML = [
      "<dd>该客户可见的业务对象、对象之间的关联，以及所有人共用的指标定义。</dd>"),
     ("<dd>When the data was validated, which checks passed, and which rows were held back and why.</dd>",
      "<dd>数据何时校验、哪些检查通过、哪些行被拦下以及原因。</dd>"),
-    ("<dd>Filters and totals over granted columns and rows only, up to 100 rows. Linked columns like <code>product.product_family</code> and shared metrics work here too.</dd>", "<dd>只能对已授权的列和行做筛选和汇总，最多返回 100 行。也可以用 <code>product.product_family</code> 这样的关联列和统一指标。</dd>"),
+    ("<dd>Filters, totals and trends over granted columns and rows only, up to 100 rows. Group by day, week or month, filter on totals, and use linked columns like <code>product.product_family</code> and shared metrics.</dd>", "<dd>只能对已授权的列和行做筛选、汇总和趋势分析，最多返回 100 行。可以按天、周、月分组，按汇总结果筛选，也可以用 <code>product.product_family</code> 这样的关联列和统一指标。</dd>"),
     ("<h2>Run it on your own data</h2>", "<h2>在你自己的数据上运行</h2>"),
     ('<p class="sub">Python 3.10+, SQLite or DuckDB. The demo catalog and data are in the repository.</p>',
      '<p class="sub">需要 Python 3.10+，支持 SQLite 或 DuckDB。演示用的目录文件和数据都在代码库里。</p>'),

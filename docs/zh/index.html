@@ -243,7 +243,7 @@
         <div><dt>describe_dataset(dataset)</dt><dd>该客户可见的列及其含义、行数和示例行。被屏蔽的列不会被提及。</dd></div>
         <div><dt>describe_ontology()</dt><dd>该客户可见的业务对象、对象之间的关联，以及所有人共用的指标定义。</dd></div>
         <div><dt>get_data_quality(dataset)</dt><dd>数据何时校验、哪些检查通过、哪些行被拦下以及原因。</dd></div>
-        <div><dt>query(dataset, where, group_by, aggregate)</dt><dd>只能对已授权的列和行做筛选和汇总，最多返回 100 行。也可以用 <code>product.product_family</code> 这样的关联列和统一指标。</dd></div>
+        <div><dt>query(dataset, where, group_by, aggregate, having)</dt><dd>只能对已授权的列和行做筛选、汇总和趋势分析，最多返回 100 行。可以按天、周、月分组，按汇总结果筛选，也可以用 <code>product.product_family</code> 这样的关联列和统一指标。</dd></div>
       </dl>
     </div>
   </section>

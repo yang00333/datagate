@@ -247,7 +247,7 @@
         <div><dt>describe_dataset(dataset)</dt><dd>The client's columns with their meanings, row count and sample rows. Withheld columns are not mentioned.</dd></div>
         <div><dt>describe_ontology()</dt><dd>The business objects this client can see, how they link, and the metrics defined once for everyone.</dd></div>
         <div><dt>get_data_quality(dataset)</dt><dd>When the data was validated, which checks passed, and which rows were held back and why.</dd></div>
-        <div><dt>query(dataset, where, group_by, aggregate)</dt><dd>Filters and totals over granted columns and rows only, up to 100 rows. Linked columns like <code>product.product_family</code> and shared metrics work here too.</dd></div>
+        <div><dt>query(dataset, where, group_by, aggregate, having)</dt><dd>Filters, totals and trends over granted columns and rows only, up to 100 rows. Group by day, week or month, filter on totals, and use linked columns like <code>product.product_family</code> and shared metrics.</dd></div>
       </dl>
     </div>
   </section>

@@ -144,13 +144,31 @@ What agents get:
 | `describe_dataset(dataset, sample_rows=5)` | Allowed columns with types and meanings, row count, up to 20 sample rows, plus the dataset's links and metrics |
 | `describe_ontology()` | The business objects this client can see, the links between them, and the shared metric definitions |
 | `get_data_quality(dataset)` | Validation time, checks passed or failed, rows held back and why |
-| `query(dataset, select, where, group_by, aggregate, order_by, limit)` | Read-only filters and aggregates over granted columns and rows, linked columns and metrics, up to 100 rows |
+| `query(dataset, select, where, group_by, aggregate, having, order_by, limit)` | Read-only filters and aggregates over granted columns and rows, linked columns and metrics, up to 100 rows |
+
+`query` in more detail:
+
+- **Filters** (`where`, all must match): `=  !=  >  >=  <  <=`, `in` / `not_in` (a list of up to 100 values),
+  `between` (`[low, high]`), `contains` (case-insensitive, text columns), `is_null` (`true` / `false`).
+  List values can also be passed as `values`.
+- **Time grouping**: group a date or timestamp column by `hour`, `day`, `week` (starting Monday), `month` or `year`,
+  as `{"column": "ts", "bucket": "day"}` or the short form `"ts:day"`. The result column is named `ts_day`.
+- **Totals**: `aggregate` with `count/sum/avg/min/max` or a catalog metric (`{"metric": "total_feed_kg"}`).
+- **Filtering on totals** (`having`): `[{"column": "short_capacity_days", "op": ">", "value": 3}]`.
+
+```json
+{"dataset": "test_capacity_plan", "group_by": ["ts:week", "product.product_family"],
+ "aggregate": [{"metric": "short_capacity_days"}],
+ "having": [{"column": "short_capacity_days", "op": ">=", "value": 2}],
+ "order_by": {"column": "short_capacity_days", "desc": true}}
+```
 
 ## Roadmap
 
 - [x] `query` tool: read-only, structured filters and aggregates, row limits
 - [x] Live demo agent on the web page, no install ([worker/](worker/README.md))
 - [x] Light ontology: objects, links (safe joins), shared metrics, row-level access that follows links
+- [x] Time grouping (hour/day/week/month/year), `in` / `between` / `contains` / `is_null` filters, `having`
 - [ ] Column tags (`public`, `sensitive`) and grants by tag
 - [ ] Masking rules for sensitive columns
 - [ ] Query log per client (who asked what, when), the basis for usage reporting and billing

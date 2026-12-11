@@ -5,6 +5,55 @@
 const OPS = new Set(["=", "!=", ">", ">=", "<", "<="]);
 const FUNCS = ["count", "sum", "avg", "min", "max"];
 const NUMERIC = new Set(["float", "int", "integer", "double", "number", "decimal"]);
+const TIME_TYPES = new Set(["timestamp", "datetime", "date"]);
+const TEXT_TYPES = new Set(["text", "string", "varchar"]);
+const BUCKETS = ["hour", "day", "week", "month", "year"];
+const FILTER_OPS = [...OPS, "in", "not_in", "between", "contains", "is_null"];
+const HAVING_OPS = [...OPS, "between"];
+const MAX_LIST = 100;
+
+// Time bucket from an ISO timestamp/date text, matching bucket_sql in datagate/query.py.
+function bucketOf(v, bucket) {
+  if (v === null || v === undefined) return null;
+  const s = String(v);
+  if (bucket === "hour") return s.slice(0, 13).replace("T", " ") + ":00";
+  if (bucket === "day") return s.slice(0, 10);
+  if (bucket === "month") return s.slice(0, 7);
+  if (bucket === "year") return s.slice(0, 4);
+  const d = new Date(s.slice(0, 10) + "T00:00:00Z");
+  if (Number.isNaN(d.getTime())) return null;
+  d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));   // back to Monday
+  return d.toISOString().slice(0, 10);
+}
+
+// One filter condition -> predicate on a value, matching _filter_sql in datagate/query.py.
+function filterTest(colName, ds, op, value, ops) {
+  if (!ops.includes(op)) throw new QueryError(`Unknown operator '${op}'. Use one of: ${ops.join(", ")}.`);
+  if (OPS.has(op)) { const x = castValue(value, colName, ds); return v => matches(v, op, x); }
+  if (op === "is_null") {
+    if (value === "true" || value === "false") value = value === "true";
+    if (typeof value !== "boolean") throw new QueryError("'is_null' needs value true or false.");
+    return v => (v === null || v === undefined) === value;
+  }
+  if (op === "contains") {
+    const type = ds.columns[colName][0];
+    if (!TEXT_TYPES.has(type.toLowerCase())) throw new QueryError(`'contains' works on text columns; '${colName}' is ${type}.`);
+    if (typeof value !== "string" || !value) throw new QueryError("'contains' needs a non-empty text value.");
+    const x = value.toLowerCase();
+    return v => v !== null && v !== undefined && String(v).toLowerCase().includes(x);
+  }
+  if (!Array.isArray(value) || !value.length || value.length > MAX_LIST || value.some(v => v === null || v === undefined)) {
+    throw new QueryError(`'${op}' needs a list of 1 to ${MAX_LIST} values, without nulls.`);
+  }
+  if (op === "between") {
+    if (value.length !== 2) throw new QueryError("'between' needs a list of two values: [low, high].");
+    const [lo, hi] = value.map(v => castValue(v, colName, ds));
+    return v => v !== null && v !== undefined && cmp(v, lo) >= 0 && cmp(v, hi) <= 0;
+  }
+  const xs = value.map(v => castValue(v, colName, ds));
+  const hit = v => xs.some(x => cmp(v, x) === 0);
+  return op === "in" ? (v => v !== null && v !== undefined && hit(v)) : (v => v !== null && v !== undefined && !hit(v));
+}
 export const DEFAULT_LIMIT = 50;
 export const MAX_LIMIT = 100;
 export const MAX_SAMPLE_ROWS = 20;
@@ -191,27 +240,34 @@ export class Gate {
     };
 
     const select = spec.select || [], where = spec.where || [], groupBy = spec.group_by || [];
-    const aggregate = spec.aggregate || [], orderBy = spec.order_by;
-    for (const [name, v] of [["select", select], ["where", where], ["group_by", groupBy], ["aggregate", aggregate]]) {
+    const aggregate = spec.aggregate || [], orderBy = spec.order_by, having = spec.having || [];
+    for (const [name, v] of [["select", select], ["where", where], ["group_by", groupBy], ["aggregate", aggregate], ["having", having]]) {
       if (!Array.isArray(v)) throw new QueryError(`'${name}' must be a list.`);
     }
     let limit = spec.limit === undefined || spec.limit === null ? DEFAULT_LIMIT : Number(spec.limit);
     if (!Number.isFinite(limit)) throw new QueryError("'limit' must be a whole number.");
     limit = Math.max(1, Math.min(Math.trunc(limit), MAX_LIMIT));
 
-    const filters = where.map(f => {
-      if (!f || typeof f !== "object") throw new QueryError('Each filter must be an object like {"column": "pond_id", "op": "=", "value": "P1"}.');
-      const c = col(f.column), op = f.op === undefined ? "=" : f.op;
-      if (!OPS.has(op)) throw new QueryError(`Unknown operator '${op}'. Use one of: ${[...OPS].join(", ")}.`);
-      return [c, op, castValue(f.value, c.column, c.ds)];
-    });
-    let rows = this.visibleRows(dataset).filter(r => filters.every(([c, op, x]) => matches(read(r, c), op, x)));
-
-    let outCols;
+    // Validate in the same order as datagate/query.py so the first error reported is the same.
+    if (having.length && !aggregate.length) throw new QueryError("'having' filters on aggregate results; add 'aggregate' too.");
+    let outCols, groups = [], aggs = [];
     if (groupBy.length || aggregate.length) {
       if (select.length) throw new QueryError("Use 'group_by' and 'aggregate' instead of 'select' when summarizing.");
-      const groups = groupBy.map(col);
-      const aggs = aggregate.map(a => {
+      groups = groupBy.map(g => {
+        if (typeof g === "string" && g.includes(":")) {          // short form "ts:day"
+          const i = g.lastIndexOf(":");
+          g = { column: g.slice(0, i), bucket: g.slice(i + 1) };
+        }
+        if (g && typeof g === "object" && !Array.isArray(g)) {
+          const c = col(g.column);
+          if (!BUCKETS.includes(g.bucket)) throw new QueryError(`Unknown bucket '${g.bucket}'. Use one of: ${BUCKETS.join(", ")}.`);
+          const type = c.ds.columns[c.column][0];
+          if (!TIME_TYPES.has(type.toLowerCase())) throw new QueryError(`Time buckets work on date or timestamp columns; '${g.column}' is ${type}.`);
+          return { ...c, ref: `${g.column}_${g.bucket}`, bucket: g.bucket };
+        }
+        return col(g);
+      });
+      aggs = aggregate.map(a => {
         if (!a || typeof a !== "object") throw new QueryError('Each aggregate must be an object like {"fn": "avg", "column": "ph"} or {"metric": "total_feed_kg"}.');
         if ("metric" in a) {
           const m = typeof a.metric === "string" ? this.visibleMetrics(dataset).find(x => x.name === a.metric) : null;
@@ -226,9 +282,39 @@ export class Gate {
         const c = col(a.column);
         return { fn, column: c, name: `${fn}_${c.ref}` };
       });
+    } else {
+      groups = (select.length ? select : allowed).map(col);
+    }
+    const filters = where.map(f => {
+      if (!f || typeof f !== "object") throw new QueryError('Each filter must be an object like {"column": "pond_id", "op": "=", "value": "P1"}.');
+      const c = col(f.column);
+      return [c, filterTest(c.column, c.ds, f.op === undefined ? "=" : f.op, "values" in f ? f.values : f.value, FILTER_OPS)];
+    });
+    const aggNames = aggs.map(a => a.name);
+    const havings = having.map(h => {
+      if (!h || typeof h !== "object" || !aggNames.includes(h.column)) {
+        throw new QueryError(`Each 'having' filter needs a column that is an aggregate result: ${aggNames.join(", ") || "none"}.`);
+      }
+      const op = h.op === undefined ? "=" : h.op;
+      if ("values" in h) h = { ...h, value: h.values };
+      if (!HAVING_OPS.includes(op)) throw new QueryError(`Unknown operator '${op}'. Use one of: ${HAVING_OPS.join(", ")}.`);
+      const vals = op === "between" ? h.value : [h.value];
+      if ((op === "between" && (!Array.isArray(h.value) || h.value.length !== 2))
+          || vals.some(v => typeof v === "boolean" || !["number", "string"].includes(typeof v))) {
+        throw new QueryError("'having' values must be numbers ('between' takes [low, high]).");
+      }
+      const nums = vals.map(v => (typeof v === "string" && v.trim() === "" ? NaN : Number(v)));
+      if (nums.some(Number.isNaN)) throw new QueryError("'having' values must be numbers.");
+      const test = op === "between" ? (v => v !== null && v !== undefined && cmp(v, nums[0]) >= 0 && cmp(v, nums[1]) <= 0)
+                                    : (v => matches(v, op, nums[0]));
+      return [h.column, test];
+    });
+    let rows = this.visibleRows(dataset).filter(r => filters.every(([c, test]) => test(read(r, c))));
+
+    if (groupBy.length || aggregate.length) {
       const buckets = new Map();
       for (const r of rows) {
-        const key = JSON.stringify(groups.map(g => read(r, g)));
+        const key = JSON.stringify(groups.map(g => (g.bucket ? bucketOf(read(r, g), g.bucket) : read(r, g))));
         if (!buckets.has(key)) buckets.set(key, []);
         buckets.get(key).push(r);
       }
@@ -252,12 +338,11 @@ export class Gate {
           else out[a.name] = vals.reduce((m, v) => (cmp(v, m) * (a.fn === "min" ? -1 : 1) > 0 ? v : m));
         }
         return out;
-      });
-      outCols = [...groups.map(g => g.ref), ...aggs.map(a => a.name)];
+      }).filter(out => havings.every(([name, test]) => test(out[name])));
+      outCols = [...groups.map(g => g.ref), ...aggNames];
     } else {
-      const cols = (select.length ? select : allowed).map(col);
-      outCols = cols.map(c => c.ref);
-      rows = rows.map(r => Object.fromEntries(cols.map(c => [c.ref, read(r, c)])));
+      outCols = groups.map(c => c.ref);
+      rows = rows.map(r => Object.fromEntries(groups.map(c => [c.ref, read(r, c)])));
     }
 
     if (orderBy) {
@@ -309,13 +394,18 @@ export const TOOLS = [
       dataset: { type: "string" },
       select: { type: "array", items: { type: "string" }, description: "columns to return (omit for all; not with group_by/aggregate)" },
       where: { type: "array", items: { type: "object", properties: {
-        column: { type: "string" }, op: { type: "string", enum: ["=", "!=", ">", ">=", "<", "<="] },
-        value: { type: "string", description: "compared value; numbers may be written as text" } },
-        required: ["column", "op", "value"] } },
-      group_by: { type: "array", items: { type: "string" } },
+        column: { type: "string" }, op: { type: "string", enum: FILTER_OPS },
+        value: { type: "string", description: "compared value; numbers may be written as text. contains: text to find (text columns). is_null: \"true\" or \"false\"" },
+        values: { type: "array", items: { type: "string" }, description: "for in / not_in (up to 100 values) and between ([low, high]), instead of value" } },
+        required: ["column", "op"] } },
+      group_by: { type: "array", items: { type: "string" }, description: "columns to group by; group a date or timestamp by time with column:bucket, e.g. ts:day (bucket: hour, day, week, month, year)" },
       aggregate: { type: "array", items: { type: "object", properties: {
         fn: { type: "string", enum: FUNCS }, column: { type: "string", description: "omit for count of rows" },
         metric: { type: "string", description: "name of a metric from describe_ontology, instead of fn/column" } } } },
+      having: { type: "array", description: "filters on aggregate results, e.g. [{\"column\": \"count\", \"op\": \">\", \"value\": 3}]",
+        items: { type: "object", properties: { column: { type: "string", description: "an aggregate result name" },
+          op: { type: "string", enum: HAVING_OPS }, value: { type: "number" },
+          values: { type: "array", items: { type: "number" }, description: "for between: [low, high]" } }, required: ["column", "op"] } },
       order_by: { type: "object", properties: { column: { type: "string" }, desc: { type: "boolean" } }, required: ["column"] },
       limit: { type: "integer", description: "1-100, default 50" } },
       required: ["dataset"] } },
